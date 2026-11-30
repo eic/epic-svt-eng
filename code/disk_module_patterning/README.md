@@ -83,4 +83,12 @@ I installed the **C# Dev Kit** extension, which gives VS Code debugging support.
   - module numbers go from (min -X --> 0) to max +X
   - ignore `x_id`, which has something to do with IP
 - [ ] Possibly: handle case where you pattern such that `x_mm`, `y_mm`, `z_mm` correspond to a different reference point in the subcomponent than its origin. Probably by providing the script with the name of the alternate point.
+- [ ] Main FPC patterning... current thoughts
+  - basically 3 different kinds
+  - 3x bridge fpc positions, 2x bridge fpc positions, 1x
+  - the 1x kinds can have lots of configs, practically, as they are at edge and probably kosher to have copper traces from material standpoint
+  - the 2x and 3x kinds we want to minimize configs, as they are aluminum
+  - need to figure out how to specify and pattern these variants in CAD
+  - can we do this programatically?
+  - can the edge fpcs (the 1x) have loops in space to reduce # of configs?
 
