@@ -70,10 +70,17 @@ I installed the **C# Dev Kit** extension, which gives VS Code debugging support.
 
 - [ ] Option box that shows files chosen, prefixes, etc.
 - [ ] Support multiple input pattern files for multiple disks in one batch.
-- [ ] Have each pattern file make a separate assembly (or option to have separate or single assembly).
+- [ ] Have each pattern file able to make/update a separate assembly (or option to have separate or single assembly).
   - 2026-11-23 mtg -- make tool support updating existing set of disk assembly files
+  - make a "map" or "config" file where user can enter one time the names of the SLDASM files that match up to names of pattern files
+  - maybe config file includes search dirs for these files so we don't have to do file picker, though it's not too important
+  - prob just YAML format, easy on my eyes
+  - when in mode of making new set of assemblies, the tool also makes a new config file for your future use
+  - "option" box in UI should prob preview what's about to happen (file matchups vs new asm, num of rows to process...)
+  - if easier this UI could just be in the terminal, and ask yes/no whether to proceed (similarly number of rows to process could have terminal args "all" / "head" / some number)
 - [ ] Split disk assemblies into different top/bottom half assemblies.
   - 2026-11-23 chat -- we will assume y <= 0 goes to bottom half, y > 0 goes to top half.
+  - config file must respect this `y_split_mode`, prob with some structured info like "top", "bottom", or "all"
 - [ ] Name disk in Feature Tree like "ED1" etc using file prefix.
   - 2026-11-23 mtg -- agreed, yes do this
   - stop carrying numeric disk index in CAD file
