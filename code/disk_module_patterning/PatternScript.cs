@@ -37,6 +37,10 @@ class Program
         Log($"CSV selected: {csvPath}");
         SetLogFolder(Path.GetDirectoryName(csvPath));
 
+        // Disk name comes from the CSV filename prefix, e.g. "ED0" in "ED0_modules_cad.csv".
+        string diskName = Path.GetFileNameWithoutExtension(csvPath).Split('_')[0];
+        Log($"Disk name (from CSV filename prefix): {diskName}");
+
         Log("Showing subassembly file dialog... (if this seems stuck, check for a hidden dialog window)");
         string subAssyPath = GetFile("Select Subassembly or Part to Pattern",
             "All SOLIDWORKS Files (*.sldasm;*.sldprt)|*.sldasm;*.sldprt|SOLIDWORKS Assembly (*.sldasm)|*.sldasm|SOLIDWORKS Part (*.sldprt)|*.sldprt");
@@ -57,9 +61,9 @@ class Program
 
         int C(string name) => headers.IndexOf(name); // Helper to get column index
         
-        if (C("type_id") < 0 || C("Rx_deg") < 0 || C("x_mm") < 0 || C("disk_id") < 0)
+        if (C("type_id") < 0 || C("Rx_deg") < 0 || C("x_mm") < 0 || C("row_id") < 0 || C("mod_index") < 0)
         {
-            Console.WriteLine("CSV is missing required headers.");
+            Console.WriteLine("CSV is missing required headers (need type_id, Rx_deg, x_mm, row_id, mod_index).");
             return;
         }
 
@@ -164,11 +168,10 @@ class Program
                 // Rename the component instance in the feature tree.
                 // NOTE: the name must NOT end in "-<digits>" - SOLIDWORKS parses a
                 // trailing dash-number as the instance suffix and strips it from the
-                // base name (e.g. "..._Pos-1" becomes "..._Pos"). Hence "Pos{xId}".
-                string diskId = row[C("disk_id")];
+                // base name (e.g. "..._M2-1" becomes "..._M2"). Hence "M{modIndex}".
                 string rowId = row[C("row_id")];
-                string xId = row[C("x_id")];
-                string newName = $"{typeId}_Disk{diskId}_Row{rowId}_Pos{xId}";
+                string modIndex = row[C("mod_index")];
+                string newName = $"{diskName} {typeId} R{rowId} M{modIndex}";
 
                 // Rename the component's feature in the tree directly (the component
                 // feature's name IS the component name). Component2.Name2 is unreliable

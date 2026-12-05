@@ -16,7 +16,9 @@ The tool looks for specific column headers to map the data (column order does no
 * `type_id`: A string that matches (or is a substring of) the target configuration name in the subassembly.
 * `Rx_deg`, `Ry_deg`, `Rz_deg`: Rotations in degrees.
 * `x_mm`, `y_mm`, `z_mm`: Translations in millimeters.
-* `disk_id`, `row_id`, `x_id`: Used to generate the Feature Tree name for the instance (e.g., `B601_Disk3_Row0_Pos1`).
+* `row_id`, `mod_index`: Used to generate the Feature Tree name for the instance (e.g., `ED0 B600 R4 M2`).
+
+The disk name in the Feature Tree name comes from the CSV filename prefix — whatever comes before the first underscore (e.g. `ED0` in `ED0_modules_cad.csv`).
 
 *Note: Any additional columns in your CSV (like `face_id`) will be safely ignored.*
 
@@ -29,7 +31,7 @@ The tool looks for specific column headers to map the data (column order does no
 6. The tool will automatically create a new assembly, process the CSV, and build the pattern.
 
 ### Component naming
-Each instance is renamed in the Feature Tree to `<type_id>_Disk<disk_id>_Row<row_id>_Pos<x_id>` (SOLIDWORKS appends its own `<1>`, `<2>`... instance suffix, which cannot be changed). Note the name deliberately avoids a trailing dash-number (e.g. `Pos-1`), because SOLIDWORKS would interpret that as the instance suffix and strip it. (This doesn't change the file name of the component.)
+Each instance is renamed in the Feature Tree to `<disk_name> <type_id> R<row_id> M<mod_index>` (e.g. `ED0 B600 R4 M2`), where `<disk_name>` is the prefix of the CSV filename. (SOLIDWORKS appends its own `<1>`, `<2>`... instance suffix, which cannot be changed.) Note the name deliberately avoids a trailing dash-number (e.g. `M2-1`), because SOLIDWORKS would interpret that as the instance suffix and strip it. (This doesn't change the file name of the component.)
 
 ### Logging
 Every run writes a timestamped log file `pattern_run_log_<date>_<time>.txt` into the same folder as the selected CSV file, containing the same output shown in the console.
@@ -81,10 +83,10 @@ I installed the **C# Dev Kit** extension, which gives VS Code debugging support.
 - [ ] Split disk assemblies into different top/bottom half assemblies.
   - 2026-11-23 chat -- we will assume y <= 0 goes to bottom half, y > 0 goes to top half.
   - config file must respect this `y_split_mode`, prob with some structured info like "top", "bottom", or "all"
-- [ ] Name disk in Feature Tree like "ED1" etc using file prefix.
+- [x] Name disk in Feature Tree like "ED1" etc using file prefix.
   - 2026-11-23 mtg -- agreed, yes do this
   - stop carrying numeric disk index in CAD file
-- [ ] Resolve the `x_id` vs `mod_index` vs `Pos` question for identifying modules along a given row.
+- [x] Resolve the `x_id` vs `mod_index` vs `Pos` question for identifying modules along a given row.
   - 2026-11-23 mtg -- generally make these like `B600 R4 M2` and use `mod_index`
   - rows go from top of disk (max +Y --> 0) to bottom (min -Y)
   - module numbers go from (min -X --> 0) to max +X
