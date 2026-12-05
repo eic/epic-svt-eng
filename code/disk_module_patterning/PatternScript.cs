@@ -87,27 +87,57 @@ class Program
                 {
                     string topAsm = Path.Combine(outDir, $"{diskName}_TOP_{DateTime.Now:yyyy-MM-dd}.SLDASM");
                     string botAsm = Path.Combine(outDir, $"{diskName}_BOT_{DateTime.Now:yyyy-MM-dd}.SLDASM");
-                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = topAsm, UpdateExisting = false, YSplitMode = "top" });
-                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = botAsm, UpdateExisting = false, YSplitMode = "bottom" });
-                    Log($"Disk '{diskName}': CSV={csv} -> new assemblies {topAsm} (y_mm > 0) and {botAsm} (y_mm <= 0)");
+                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = null, UpdateExisting = false, YSplitMode = "top" });
+                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = null, UpdateExisting = false, YSplitMode = "bottom" });
+                    Log($"Disk '{diskName}': CSV={csv} -> new unsaved assemblies (suggested names {topAsm} for y_mm > 0 and {botAsm} for y_mm <= 0)");
                 }
                 else
                 {
                     string outAsm = Path.Combine(outDir, $"{diskName}_{DateTime.Now:yyyy-MM-dd}.SLDASM");
-                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = outAsm, UpdateExisting = false });
-                    Log($"Disk '{diskName}': CSV={csv} -> new assembly {outAsm}");
+                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = null, UpdateExisting = false });
+                    Log($"Disk '{diskName}': CSV={csv} -> new unsaved assembly (suggested name {outAsm})");
                 }
             }
             if (jobs.Count == 0) { Console.WriteLine("No CSV files were selected."); return; }
         }
 
-        Log("Showing subassembly file dialog... (if this seems stuck, check for a hidden dialog window)");
-        string subAssyPath = GetFile("Select Subassembly or Part to Pattern",
-            "All SOLIDWORKS Files (*.sldasm;*.sldprt)|*.sldasm;*.sldprt|SOLIDWORKS Assembly (*.sldasm)|*.sldasm|SOLIDWORKS Part (*.sldprt)|*.sldprt");
-        if (string.IsNullOrEmpty(subAssyPath)) return;
-        Log($"Subassembly selected: {subAssyPath}");
+        Log("Connecting to running SOLIDWORKS instance...");
+        SldWorks swApp;
+        try { swApp = (SldWorks)Marshal.GetActiveObject("SldWorks.Application"); }
+        catch { Console.WriteLine("SOLIDWORKS must be running first."); return; }
+        Log("Connected to SOLIDWORKS.");
 
-        // 3. Ask how many rows to process per CSV (capped to the smallest CSV's row count).
+        // 5. Pick the subassembly or part to pattern from the documents ALREADY OPEN in
+        //    SOLIDWORKS. This avoids browsing the filesystem entirely, which matters
+        //    because Windchill-managed workspace folders are not accessible to file
+        //    dialogs. The user is expected to have the component open beforehand.
+        Log("Listing documents open in SOLIDWORKS...");
+        var openDocs = ListOpenDocs(swApp);
+        if (openDocs.Count == 0)
+        {
+            Console.WriteLine("No part or assembly documents are open in SOLIDWORKS.");
+            Console.WriteLine("Open the subassembly/part you want to pattern (and any assemblies to update), then re-run.");
+            return;
+        }
+        foreach (var d in openDocs) Log($"Open doc: {d.Title}  ({(d.Path.Length > 0 ? d.Path : "not saved")})");
+
+        var subDoc = PickOpenDoc("Select Subassembly or Part to Pattern (from open SOLIDWORKS documents)", openDocs);
+        if (subDoc == null) return;
+        if (string.IsNullOrEmpty(subDoc.Path))
+        {
+            Console.WriteLine($"'{subDoc.Title}' has never been saved, so it has no file path to insert from.");
+            Console.WriteLine("Save it first (e.g. via Windchill), then re-run the tool.");
+            return;
+        }
+        string subAssyPath = subDoc.Path;
+        string subTitle = subDoc.Title;
+        Log($"Subassembly selected: {subTitle} ({subAssyPath})");
+
+        // Configurations are read directly from the in-memory document - no disk access.
+        string[] availableConfigs = (string[])subDoc.Model.GetConfigurationNames();
+        Log($"Configurations: {string.Join(", ", availableConfigs)}");
+
+        // 6. Ask how many rows to process per CSV (capped to the smallest CSV's row count).
         int minRows = int.MaxValue;
         foreach (var job in jobs)
         {
@@ -117,33 +147,7 @@ class Program
         int maxRows = AskRowCount(minRows);
         if (maxRows < 0) return; // user closed the dialog
 
-        // 4. Connect to SOLIDWORKS
-        Log("Connecting to running SOLIDWORKS instance...");
-        SldWorks swApp;
-        try { swApp = (SldWorks)Marshal.GetActiveObject("SldWorks.Application"); }
-        catch { Console.WriteLine("SOLIDWORKS must be running first."); return; }
-        Log("Connected to SOLIDWORKS.");
-
-        // 5. Pre-load subassembly or part silently to read configurations
-        int docType = subAssyPath.EndsWith(".sldprt", StringComparison.OrdinalIgnoreCase) 
-            ? (int)swDocumentTypes_e.swDocPART 
-            : (int)swDocumentTypes_e.swDocASSEMBLY;
-
-        int err = 0, warn = 0;
-        Log($"Opening {subAssyPath} silently... (large assemblies can take a while; watch the SOLIDWORKS window for dialogs)");
-        var subModel = swApp.OpenDoc6(subAssyPath, docType,
-            (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref err, ref warn);
-        Log($"OpenDoc6 returned. Error code: {err}, Warning code: {warn}");
-        
-        if (subModel == null)
-        {
-            Console.WriteLine($"Failed to open the component. Error code: {err}");
-            return;
-        }
-
-        string[] availableConfigs = (string[])subModel.GetConfigurationNames();
-
-        // 6. Resolve the assembly template once (used for all new assemblies).
+        // 7. Resolve the assembly template once (used for all new assemblies).
         string template = ResolveAssemblyTemplate(swApp);
         if (template == null && jobs.Any(j => !j.UpdateExisting))
         {
@@ -152,19 +156,21 @@ class Program
             return;
         }
 
-        // 7. Run every disk job.
+        // 8. Run every disk job.
         var completedJobs = new List<DiskJob>();
         foreach (var job in jobs)
         {
             Log($"=== Disk '{job.DiskName}' ({(job.UpdateExisting ? "update existing" : "new assembly")}) ===");
             bool ok = job.UpdateExisting
-                ? RunUpdateJob(swApp, job, subAssyPath, availableConfigs, maxRows)
-                : RunNewJob(swApp, job, subAssyPath, availableConfigs, template, maxRows);
+                ? RunUpdateJob(swApp, job, subAssyPath, subTitle, availableConfigs, maxRows)
+                : RunNewJob(swApp, job, subAssyPath, subTitle, availableConfigs, template, maxRows);
             if (ok) completedJobs.Add(job);
             else Log($"Disk '{job.DiskName}' FAILED; continuing with remaining disks.");
         }
 
-        // 8. In CSV mode, write a YAML config mapping each completed CSV to its new assembly.
+        // 9. In CSV mode, write a YAML config mapping each completed CSV to its assembly.
+        //    New assemblies are left UNSAVED in SOLIDWORKS - the user saves them (e.g. via
+        //    Windchill) - so the config records the suggested name instead of a real path.
         if (completedJobs.Any(j => !j.UpdateExisting))
         {
             string yamlPath = Path.Combine(Path.GetDirectoryName(completedJobs[0].CsvPath),
@@ -179,9 +185,10 @@ class Program
     // Per-disk execution
     // ------------------------------------------------------------------
 
-    // Build a brand-new parent assembly from the CSV, then save it to job.AssemblyPath.
-    static bool RunNewJob(SldWorks swApp, DiskJob job, string subAssyPath, string[] availableConfigs,
-        string template, int maxRows)
+    // Build a brand-new parent assembly from the CSV. The new assembly is left open and
+    // UNSAVED in SOLIDWORKS - the user saves it themselves (e.g. via Windchill).
+    static bool RunNewJob(SldWorks swApp, DiskJob job, string subAssyPath, string subTitle,
+        string[] availableConfigs, string template, int maxRows)
     {
         var lines = ReadCsv(job.CsvPath);
         if (lines == null) return false;
@@ -195,46 +202,49 @@ class Program
             return false;
         }
 
-        bool ok = PatternIntoAssembly(swApp, (AssemblyDoc)asmDoc, asmDoc, job, subAssyPath, availableConfigs, lines, maxRows);
+        bool ok = PatternIntoAssembly(swApp, (AssemblyDoc)asmDoc, asmDoc, job, subAssyPath, subTitle, availableConfigs, lines, maxRows);
 
-        if (ok)
-        {
-            Log($"Saving new assembly as {job.AssemblyPath}...");
-            int saveErr = 0, saveWarn = 0;
-            asmDoc.Extension.SaveAs3(job.AssemblyPath, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
-                (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref saveErr, ref saveWarn);
-            Log($"SaveAs3 returned. Error code: {saveErr}, Warning code: {saveWarn}");
-            ok = saveErr == 0;
-            if (!ok) Log($"Save failed with error code {saveErr}.");
-        }
-
-        // Close the new assembly document to keep SOLIDWORKS responsive across a batch.
-        try { swApp.CloseDoc(asmDoc.GetTitle()); } catch { }
+        // Deliberately NOT saved or closed here: the user saves the assembly via
+        // SOLIDWORKS/Windchill, which also keeps it visible for inspection.
         return ok;
     }
 
-    // Open the existing assembly mapped in the YAML config, delete its previously patterned
-    // components, and rebuild the pattern from the CSV.
-    static bool RunUpdateJob(SldWorks swApp, DiskJob job, string subAssyPath, string[] availableConfigs, int maxRows)
+    // Update the assembly mapped in the YAML config: delete its previously patterned
+    // components, and rebuild the pattern from the CSV. If the assembly is already open
+    // in SOLIDWORKS, the in-memory document is used (no disk access); otherwise it is
+    // opened from disk.
+    static bool RunUpdateJob(SldWorks swApp, DiskJob job, string subAssyPath, string subTitle,
+        string[] availableConfigs, int maxRows)
     {
-        if (!File.Exists(job.AssemblyPath))
-        {
-            Log($"Error: mapped assembly does not exist: {job.AssemblyPath}");
-            return false;
-        }
-
         var lines = ReadCsv(job.CsvPath);
         if (lines == null) return false;
 
-        int openErr = 0, openWarn = 0;
-        Log($"Opening existing assembly {job.AssemblyPath}...");
-        var asmDoc = (ModelDoc2)swApp.OpenDoc6(job.AssemblyPath, (int)swDocumentTypes_e.swDocASSEMBLY,
-            (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref openErr, ref openWarn);
-        Log($"OpenDoc6 returned. Error code: {openErr}, Warning code: {openWarn}");
-        if (asmDoc == null)
+        ModelDoc2 asmDoc = null;
+        // Prefer an already-open document (matched by path, falling back to title).
+        var open = FindOpenDoc(swApp, job.AssemblyPath);
+        if (open != null)
         {
-            Log($"Error: failed to open {job.AssemblyPath} (error code {openErr}).");
-            return false;
+            asmDoc = open.Model;
+            Log($"Using already-open assembly '{open.Title}' for '{job.AssemblyPath}'.");
+        }
+        else
+        {
+            if (string.IsNullOrEmpty(job.AssemblyPath) || !File.Exists(job.AssemblyPath))
+            {
+                Log($"Error: mapped assembly does not exist and is not open in SOLIDWORKS: {job.AssemblyPath}");
+                return false;
+            }
+
+            int openErr = 0, openWarn = 0;
+            Log($"Opening existing assembly {job.AssemblyPath}...");
+            asmDoc = swApp.OpenDoc6(job.AssemblyPath, (int)swDocumentTypes_e.swDocASSEMBLY,
+                (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref openErr, ref openWarn);
+            Log($"OpenDoc6 returned. Error code: {openErr}, Warning code: {openWarn}");
+            if (asmDoc == null)
+            {
+                Log($"Error: failed to open {job.AssemblyPath} (error code {openErr}).");
+                return false;
+            }
         }
 
         // Delete every component whose name starts with this disk's name (i.e. previously
@@ -262,7 +272,7 @@ class Program
         }
         Log($"Deleted {deleted} previously patterned component(s) from {job.AssemblyPath}.");
 
-        bool ok = PatternIntoAssembly(swApp, asm, asmDoc, job, subAssyPath, availableConfigs, lines, maxRows);
+        bool ok = PatternIntoAssembly(swApp, asm, asmDoc, job, subAssyPath, subTitle, availableConfigs, lines, maxRows);
 
         if (ok)
         {
@@ -274,13 +284,16 @@ class Program
             if (!ok) Log($"Save failed with error code {saveErr}.");
         }
 
-        try { swApp.CloseDoc(asmDoc.GetTitle()); } catch { }
+        // Only close documents we opened ourselves; leave user-open documents alone.
+        if (open == null) { try { swApp.CloseDoc(asmDoc.GetTitle()); } catch { } }
         return ok;
     }
 
     // Shared patterning core: inserts, names, transforms and fixes one component per CSV row.
+    // subAssyPath is the path of the already-open source document; AddComponent5 reuses
+    // the in-memory copy, so no disk read of the component happens here.
     static bool PatternIntoAssembly(SldWorks swApp, AssemblyDoc asm, ModelDoc2 asmDoc, DiskJob job,
-        string subAssyPath, string[] availableConfigs, string[] lines, int maxRows)
+        string subAssyPath, string subTitle, string[] availableConfigs, string[] lines, int maxRows)
     {
         var headers = lines[0].Split(',').Select(h => h.Trim()).ToList();
         int C(string name) => headers.IndexOf(name); // Helper to get column index
@@ -332,9 +345,13 @@ class Program
                 string targetConfig = availableConfigs.FirstOrDefault(c => 
                     c.IndexOf(typeId, StringComparison.OrdinalIgnoreCase) >= 0) ?? availableConfigs[0];
 
-                // Insert component
-                var comp = asm.AddComponent5(subAssyPath, 
-                    (int)swAddComponentConfigOptions_e.swAddComponentConfigOptions_CurrentSelectedConfig, 
+                // Insert component. AddComponent5 reuses the in-memory document when the
+                // path is already open in SOLIDWORKS, so no disk read happens here.
+                // (There is no AddComponent overload taking a ModelDoc2 in this interop
+                // version, so an unsaved source document cannot be inserted - Main
+                // already rejects that case with a clear message.)
+                var comp = asm.AddComponent5(subAssyPath,
+                    (int)swAddComponentConfigOptions_e.swAddComponentConfigOptions_CurrentSelectedConfig,
                     "", true, targetConfig, 0, 0, 0);
 
                 if (comp == null) continue;
@@ -441,6 +458,115 @@ class Program
     }
 
     // ------------------------------------------------------------------
+    // Open-document helpers (avoid filesystem access for Windchill-managed files)
+    // ------------------------------------------------------------------
+
+    class OpenDocInfo
+    {
+        public ModelDoc2 Model;
+        public string Title;   // e.g. "B600_module.SLDASM" - what the user sees
+        public string Path;    // full path, or "" for never-saved documents
+    }
+
+    // List all part/assembly documents currently open in the SOLIDWORKS session.
+    static List<OpenDocInfo> ListOpenDocs(SldWorks swApp)
+    {
+        var result = new List<OpenDocInfo>();
+        var docs = (object[])swApp.GetDocuments();
+        if (docs == null) return result;
+        foreach (ModelDoc2 doc in docs)
+        {
+            if (doc == null) continue;
+            int type = doc.GetType();
+            if (type != (int)swDocumentTypes_e.swDocPART && type != (int)swDocumentTypes_e.swDocASSEMBLY) continue;
+            result.Add(new OpenDocInfo { Model = doc, Title = doc.GetTitle(), Path = doc.GetPathName() ?? "" });
+        }
+        return result;
+    }
+
+    // Find an open document by path (case-insensitive) or, when path is null/empty,
+    // by title. Returns null if not found.
+    static OpenDocInfo FindOpenDoc(SldWorks swApp, string path, string title = null)
+    {
+        var docs = ListOpenDocs(swApp);
+        if (!string.IsNullOrEmpty(path))
+        {
+            return docs.FirstOrDefault(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase));
+        }
+        if (!string.IsNullOrEmpty(title))
+        {
+            return docs.FirstOrDefault(d => string.Equals(d.Title, title, StringComparison.OrdinalIgnoreCase));
+        }
+        return null;
+    }
+
+    // Dialog listing the open documents so the user can pick the one to pattern.
+    static OpenDocInfo PickOpenDoc(string prompt, List<OpenDocInfo> docs)
+    {
+        OpenDocInfo chosen = null;
+
+        using (var dlg = new Form
+        {
+            Text = "Pattern Tool",
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterScreen,
+            TopMost = true,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ClientSize = new System.Drawing.Size(560, 260)
+        })
+        {
+            var label = new Label
+            {
+                Text = prompt,
+                AutoSize = true,
+                Location = new System.Drawing.Point(15, 12)
+            };
+
+            var list = new ListBox
+            {
+                Location = new System.Drawing.Point(15, 38),
+                Size = new System.Drawing.Size(530, 160),
+                IntegralHeight = false
+            };
+            foreach (var d in docs)
+            {
+                string entry = d.Title + (d.Path.Length > 0 ? $"   [{d.Path}]" : "   [unsaved]");
+                list.Items.Add(entry);
+            }
+            if (list.Items.Count > 0) list.SelectedIndex = 0;
+
+            var okButton = new Button
+            {
+                Text = "OK",
+                DialogResult = DialogResult.OK,
+                Location = new System.Drawing.Point(360, 210),
+                Size = new System.Drawing.Size(85, 30)
+            };
+            var cancelButton = new Button
+            {
+                Text = "Cancel",
+                DialogResult = DialogResult.Cancel,
+                Location = new System.Drawing.Point(455, 210),
+                Size = new System.Drawing.Size(85, 30)
+            };
+
+            okButton.Click += (s, e) => { chosen = list.SelectedIndex >= 0 ? docs[list.SelectedIndex] : null; dlg.Close(); };
+            list.DoubleClick += (s, e) => { chosen = list.SelectedIndex >= 0 ? docs[list.SelectedIndex] : null; dlg.Close(); };
+            dlg.AcceptButton = okButton;
+            dlg.CancelButton = cancelButton;
+
+            dlg.Controls.Add(label);
+            dlg.Controls.Add(list);
+            dlg.Controls.Add(okButton);
+            dlg.Controls.Add(cancelButton);
+
+            if (dlg.ShowDialog() != DialogResult.OK) return null;
+        }
+        return chosen;
+    }
+
+    // ------------------------------------------------------------------
     // YAML config file
     // ------------------------------------------------------------------
 
@@ -532,6 +658,8 @@ class Program
         var sw = new StringWriter();
         sw.WriteLine("# Pattern tool config: maps each pattern CSV to the assembly it built.");
         sw.WriteLine("# Re-pick this file in the tool to UPDATE these existing assemblies instead of making new ones.");
+        sw.WriteLine("# New assemblies are left unsaved by the tool - save them (e.g. via Windchill) and");
+        sw.WriteLine("# update the 'assembly:' names below to match where you actually saved them.");
         sw.WriteLine("disks:");
         foreach (var job in jobs)
         {
@@ -740,15 +868,6 @@ class Program
             dlg.ShowDialog();
         }
         return split;
-    }
-
-    // Helper to open a single-file dialog, forced to appear on top of all other windows
-    // (a console app has no owner window, so dialogs can otherwise hide behind
-    // SOLIDWORKS / VS Code).
-    static string GetFile(string title, string filter)
-    {
-        var paths = GetFiles(title, filter, multiselect: false);
-        return paths != null && paths.Length > 0 ? paths[0] : null;
     }
 
     // Multi-select variant of GetFile.

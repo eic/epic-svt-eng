@@ -23,14 +23,15 @@ The disk name in the Feature Tree name comes from the CSV filename prefix — wh
 *Note: Any additional columns in your CSV (like `face_id`) will be safely ignored.*
 
 ## Usage
-1. Ensure SOLIDWORKS is running.
+1. Ensure SOLIDWORKS is running, and **open the subassembly or part you want to pattern** in SOLIDWORKS (this avoids browsing the filesystem, which matters because Windchill-managed workspace folders are not accessible to file dialogs).
 2. Run the compiled `.exe`.
 3. A file dialog will prompt you to select your input file(s). You can pick:
    * **One or more pattern CSV files** (multi-select) — each CSV builds a **new** assembly, and a YAML config file is generated mapping each CSV to the assembly it built.
-   * **A YAML config file** — the config maps pattern CSVs to **existing** assemblies; each assembly is opened, its previously patterned components are deleted, and the pattern is rebuilt from the CSV.
-4. A dialog will ask how many rows to process: **All rows**, or **First 10 rows** (quick test; the count is capped to the CSV's actual row count). This applies per disk.
-5. A second dialog will prompt you to select the **.SLDASM or .SLDPRT file** that you want to pattern (the same component is used for every disk).
+   * **A YAML config file** — the config maps pattern CSVs to **existing** assemblies; each assembly is updated (preferably already open in SOLIDWORKS): its previously patterned components are deleted, and the pattern is rebuilt from the CSV.
+4. A dialog lists the documents **already open in SOLIDWORKS** — pick the subassembly or part to pattern from that list (no file browsing).
+5. A dialog will ask how many rows to process: **All rows**, or **First 10 rows** (quick test; the count is capped to the CSV's actual row count). This applies per disk.
 6. The tool will automatically create (or update) the assemblies, process the CSVs, and build the patterns.
+7. **New assemblies are left open and unsaved in SOLIDWORKS** — you save them yourself (e.g. via Windchill). The generated YAML config records a suggested name; update the `assembly:` entries after you save.
 
 ### Component naming
 Each instance is renamed in the Feature Tree to `<disk_name> <type_id> R<row_id> M<mod_index>` (e.g. `ED0 B600 R4 M2`), where `<disk_name>` is the prefix of the CSV filename. (SOLIDWORKS appends its own `<1>`, `<2>`... instance suffix, which cannot be changed.) Note the name deliberately avoids a trailing dash-number (e.g. `M2-1`), because SOLIDWORKS would interpret that as the instance suffix and strip it. (This doesn't change the file name of the component.)
@@ -41,6 +42,8 @@ When you pick one or more CSVs, the tool writes a `pattern_config_<date>_<time>.
 ```yaml
 # Pattern tool config: maps each pattern CSV to the assembly it built.
 # Re-pick this file in the tool to UPDATE these existing assemblies instead of making new ones.
+# New assemblies are left unsaved by the tool - save them (e.g. via Windchill) and
+# update the 'assembly:' names below to match where you actually saved them.
 disks:
   - pattern: ED0_modules_cad.csv
     assembly: ED0_2026-12-04.SLDASM
@@ -62,7 +65,7 @@ Every run writes a timestamped log file `pattern_run_log_<date>_<time>.txt` into
 
 ### Known limitations
 * The default assembly template preference in SOLIDWORKS must be valid; if it is missing, the tool falls back to searching the configured template folders for an `.asmdot` file.
-* If the subassembly is already open in SOLIDWORKS (or a stale `~$` lock file exists), opening it can stall. Close the document / delete the lock file first.
+* The subassembly/part to pattern must be **open in SOLIDWORKS** and **saved** (it needs a file path to insert from). Unsaved documents are rejected with a message.
 * The view is set to shaded at the end of the run.
 
 ## Example files
