@@ -16,7 +16,7 @@ The tool looks for specific column headers to map the data (column order does no
 * `type_id`: A string that matches (or is a substring of) the target configuration name in the subassembly.
 * `Rx_deg`, `Ry_deg`, `Rz_deg`: Rotations in degrees.
 * `x_mm`, `y_mm`, `z_mm`: Translations in millimeters.
-* `row_id`, `mod_index`: Used to generate the Feature Tree name for the instance (e.g., `ED0 B600 R4 M2`).
+* `row_index`, `mod_index`: Used to generate the Feature Tree name for the instance (e.g., `ED0 B600 R4 M2`).
 
 The disk name in the Feature Tree name comes from the CSV filename prefix — whatever comes before the first underscore (e.g. `ED0` in `ED0_modules_cad.csv`).
 
@@ -34,7 +34,7 @@ The disk name in the Feature Tree name comes from the CSV filename prefix — wh
 7. **New assemblies are left open and unsaved in SOLIDWORKS** — you save them yourself (e.g. via Windchill). The generated YAML config records a suggested name; update the `assembly:` entries after you save.
 
 ### Component naming
-Each instance is renamed in the Feature Tree to `<disk_name> <type_id> R<row_id> M<mod_index>` (e.g. `ED0 B600 R4 M2`), where `<disk_name>` is the prefix of the CSV filename. (SOLIDWORKS appends its own `<1>`, `<2>`... instance suffix, which cannot be changed.) Note the name deliberately avoids a trailing dash-number (e.g. `M2-1`), because SOLIDWORKS would interpret that as the instance suffix and strip it. (This doesn't change the file name of the component.)
+Each instance is renamed in the Feature Tree to `<disk_name> <type_id> R<row_index> M<mod_index>` (e.g. `ED0 B600 R4 M2`), where `<disk_name>` is the prefix of the CSV filename. (SOLIDWORKS appends its own `<1>`, `<2>`... instance suffix, which cannot be changed.) Note the name deliberately avoids a trailing dash-number (e.g. `M2-1`), because SOLIDWORKS would interpret that as the instance suffix and strip it. (This doesn't change the file name of the component.)
 
 ### YAML config file
 When you pick one or more CSVs, the tool writes a `pattern_config_<date>_<time>.yml` next to them:

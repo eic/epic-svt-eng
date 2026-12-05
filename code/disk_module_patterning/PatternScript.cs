@@ -298,9 +298,9 @@ class Program
         var headers = lines[0].Split(',').Select(h => h.Trim()).ToList();
         int C(string name) => headers.IndexOf(name); // Helper to get column index
 
-        if (C("type_id") < 0 || C("Rx_deg") < 0 || C("x_mm") < 0 || C("row_id") < 0 || C("mod_index") < 0)
+        if (C("type_id") < 0 || C("Rx_deg") < 0 || C("x_mm") < 0 || C("row_index") < 0 || C("mod_index") < 0)
         {
-            Log($"CSV is missing required headers (need type_id, Rx_deg, x_mm, row_id, mod_index): {job.CsvPath}");
+            Log($"CSV is missing required headers (need type_id, Rx_deg, x_mm, row_index, mod_index): {job.CsvPath}");
             return false;
         }
 
@@ -360,7 +360,7 @@ class Program
                 // NOTE: the name must NOT end in "-<digits>" - SOLIDWORKS parses a
                 // trailing dash-number as the instance suffix and strips it from the
                 // base name (e.g. "..._M2-1" becomes "..._M2"). Hence "M{modIndex}".
-                string rowId = row[C("row_id")];
+                string rowId = row[C("row_index")];
                 string modIndex = row[C("mod_index")];
                 string newName = $"{job.DiskName} {typeId} R{rowId} M{modIndex}";
 
