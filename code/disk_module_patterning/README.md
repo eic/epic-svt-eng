@@ -25,13 +25,37 @@ The disk name in the Feature Tree name comes from the CSV filename prefix — wh
 ## Usage
 1. Ensure SOLIDWORKS is running.
 2. Run the compiled `.exe`.
-3. A file dialog will prompt you to select your **CSV data file**.
-4. A dialog will ask how many rows to process: **All rows**, or **First 10 rows** (quick test; the count is capped to the CSV's actual row count).
-5. A second dialog will prompt you to select the **.SLDASM or .SLDPRT file** that you want to pattern.
-6. The tool will automatically create a new assembly, process the CSV, and build the pattern.
+3. A file dialog will prompt you to select your input file(s). You can pick:
+   * **One or more pattern CSV files** (multi-select) — each CSV builds a **new** assembly, and a YAML config file is generated mapping each CSV to the assembly it built.
+   * **A YAML config file** — the config maps pattern CSVs to **existing** assemblies; each assembly is opened, its previously patterned components are deleted, and the pattern is rebuilt from the CSV.
+4. A dialog will ask how many rows to process: **All rows**, or **First 10 rows** (quick test; the count is capped to the CSV's actual row count). This applies per disk.
+5. A second dialog will prompt you to select the **.SLDASM or .SLDPRT file** that you want to pattern (the same component is used for every disk).
+6. The tool will automatically create (or update) the assemblies, process the CSVs, and build the patterns.
 
 ### Component naming
 Each instance is renamed in the Feature Tree to `<disk_name> <type_id> R<row_id> M<mod_index>` (e.g. `ED0 B600 R4 M2`), where `<disk_name>` is the prefix of the CSV filename. (SOLIDWORKS appends its own `<1>`, `<2>`... instance suffix, which cannot be changed.) Note the name deliberately avoids a trailing dash-number (e.g. `M2-1`), because SOLIDWORKS would interpret that as the instance suffix and strip it. (This doesn't change the file name of the component.)
+
+### YAML config file
+When you pick one or more CSVs, the tool writes a `pattern_config_<date>_<time>.yml` next to them:
+
+```yaml
+# Pattern tool config: maps each pattern CSV to the assembly it built.
+# Re-pick this file in the tool to UPDATE these existing assemblies instead of making new ones.
+disks:
+  - pattern: ED0_modules_cad.csv
+    assembly: ED0_2026-12-04.SLDASM
+  - pattern: ED1_modules_cad.csv
+    assembly: ED1_2026-12-04.SLDASM
+```
+
+Paths are resolved relative to the config file's folder when not absolute. You can hand-edit this file (e.g. to point at different assemblies); only `pattern:` / `assembly:` entries are read, and `#` comment lines are ignored. The `assembly:` values are used exactly as written — any names you enter there override the tool's `<disk>_<date>.SLDASM` naming convention.
+
+### Top/bottom split
+When picking CSV files, a dialog asks whether to split each disk into top/bottom half assemblies at y = 0.
+
+The convention is that rows with `y_mm <= 0` go to the bottom half, whereas rows with `y_mm > 0` go to the top.
+
+If split mode is chosen, a given pattern CSV populates **both** half assemblies: `ED0_TOP_<date>.SLDASM` gets the rows with `y_mm > 0`, and `ED0_BOT_<date>.SLDASM` gets the rows with `y_mm <= 0`. The generated YAML config records the split per entry with `y_split_mode: top` / `y_split_mode: bottom` (entries without it, or with `all`, pattern the whole disk). As above, the `assembly:` names in a hand-edited YAML file override this convention.
 
 ### Logging
 Every run writes a timestamped log file `pattern_run_log_<date>_<time>.txt` into the same folder as the selected CSV file, containing the same output shown in the console.
@@ -92,7 +116,7 @@ I installed the **C# Dev Kit** extension, which gives VS Code debugging support.
   - need to figure out how to specify and pattern these variants in CAD
   - can we do this programatically?
   - can the edge fpcs (the 1x) have loops in space to reduce # of configs?
-
+  
 - [x] Name disk in Feature Tree like "ED1" etc using file prefix.
   - 2026-11-23 mtg -- agreed, yes do this
   - stop carrying numeric disk index in CAD file
