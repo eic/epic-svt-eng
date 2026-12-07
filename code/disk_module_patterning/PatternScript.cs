@@ -204,6 +204,15 @@ class Program
 
         bool ok = PatternIntoAssembly(swApp, (AssemblyDoc)asmDoc, asmDoc, job, subAssyPath, subTitle, availableConfigs, lines, maxRows);
 
+        // Record the in-memory title (e.g. "Assem2") so the generated YAML config maps
+        // this CSV to the assembly that was actually created. The document is unsaved,
+        // so it has no path yet - only this title identifies it.
+        if (ok)
+        {
+            job.AssemblyPath = asmDoc.GetTitle();
+            Log($"Generated assembly title: {job.AssemblyPath}");
+        }
+
         // Deliberately NOT saved or closed here: the user saves the assembly via
         // SOLIDWORKS/Windchill, which also keeps it visible for inspection.
         return ok;
@@ -220,8 +229,9 @@ class Program
         if (lines == null) return false;
 
         ModelDoc2 asmDoc = null;
-        // Prefer an already-open document (matched by path, falling back to title).
-        var open = FindOpenDoc(swApp, job.AssemblyPath);
+        // Prefer an already-open document: match by path first, then by title (the YAML
+        // may record the in-memory title of an assembly that was never saved to disk).
+        var open = FindOpenDoc(swApp, job.AssemblyPath) ?? FindOpenDoc(swApp, null, job.AssemblyPath);
         if (open != null)
         {
             asmDoc = open.Model;
@@ -658,8 +668,9 @@ class Program
         var sw = new StringWriter();
         sw.WriteLine("# Pattern tool config: maps each pattern CSV to the assembly it built.");
         sw.WriteLine("# Re-pick this file in the tool to UPDATE these existing assemblies instead of making new ones.");
-        sw.WriteLine("# New assemblies are left unsaved by the tool - save them (e.g. via Windchill) and");
-        sw.WriteLine("# update the 'assembly:' names below to match where you actually saved them.");
+        sw.WriteLine("# New assemblies are left unsaved by the tool, so 'assembly:' holds the in-memory title");
+        sw.WriteLine("# (e.g. Assem2). After you save an assembly (e.g. via Windchill), replace the title with");
+        sw.WriteLine("# the saved file's path or name so update mode can find it on disk.");
         sw.WriteLine("disks:");
         foreach (var job in jobs)
         {
