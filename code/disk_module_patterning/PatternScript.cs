@@ -350,10 +350,18 @@ class Program
                 var row = lines[i].Split(',');
                 Log($"Row {i}/{lastRow}: type_id={row[C("type_id")]}");
 
-                // Find matching configuration by checking if type_id is a substring
-                string typeId = row[C("type_id")];
-                string targetConfig = availableConfigs.FirstOrDefault(c => 
-                    c.IndexOf(typeId, StringComparison.OrdinalIgnoreCase) >= 0) ?? availableConfigs[0];
+                // Find matching configuration by checking if type_id is a substring.
+                // Configurations whose name is "<type_id><suffix>" where the suffix starts
+                // with '_' are marked as "do not use" (e.g. "B600_alt", "B600_old") and are
+                // skipped, so only the plain config (e.g. "B600") is selected.
+                string typeId = row[C("type_id")].Trim();
+                string targetConfig = availableConfigs.FirstOrDefault(c =>
+                {
+                    int pos = c.IndexOf(typeId, StringComparison.OrdinalIgnoreCase);
+                    if (pos < 0) return false;
+                    string rest = c.Substring(pos + typeId.Length);
+                    return rest.Length == 0 || rest[0] != '_';
+                }) ?? availableConfigs[0];
 
                 // Insert component. AddComponent5 reuses the in-memory document when the
                 // path is already open in SOLIDWORKS, so no disk read happens here.
