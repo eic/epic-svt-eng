@@ -22,6 +22,15 @@ The disk name in the Feature Tree name comes from the CSV filename prefix — wh
 
 *Note: Any additional columns in your CSV (like `face_id`) will be safely ignored.*
 
+## Support for "extra" configurations in Solidworks subcomponents
+It can be convenient to have "extra" configurations of the subcomponent in Solidworks, which are similarly identified by `type_id` but which are ignored by the patterning code. For this we have a special underscore case. It will skip any Solidworks configuration where in the configuration name, `type_id` is immediately followed by an underscore (`_`) character. E.g. if you have something like the following configurations:
+
+* `B600: Narrow, 6-RSU, Outward, Left-handed`
+* `B600_1: detailed, FPCs trimmed`
+* `B600_2: detailed, FPCs untrimmed`
+
+Then when searching for the config with `type_id` of `B600`, the first one would be the one that gets patterned, whereas the second two would be skipped by the patterning tool.
+
 ## Usage
 1. Ensure SOLIDWORKS is running, and **open the subassembly or part you want to pattern** in SOLIDWORKS (this avoids browsing the filesystem, which matters because Windchill-managed workspace folders are not accessible to file dialogs).
 2. Run the compiled `.exe`.
