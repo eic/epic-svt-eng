@@ -106,19 +106,7 @@ I installed the **C# Dev Kit** extension, which gives VS Code debugging support.
 
 ## To-Do
 
-- [ ] Option box that shows files chosen, prefixes, etc.
-- [ ] Support multiple input pattern files for multiple disks in one batch.
-- [ ] Have each pattern file able to make/update a separate assembly (or option to have separate or single assembly).
-  - 2026-11-23 mtg -- make tool support updating existing set of disk assembly files
-  - make a "map" or "config" file where user can enter one time the names of the SLDASM files that match up to names of pattern files
-  - maybe config file includes search dirs for these files so we don't have to do file picker, though it's not too important
-  - prob just YAML format, easy on my eyes
-  - when in mode of making new set of assemblies, the tool also makes a new config file for your future use
-  - "option" box in UI should prob preview what's about to happen (file matchups vs new asm, num of rows to process...)
-  - if easier this UI could just be in the terminal, and ask yes/no whether to proceed (similarly number of rows to process could have terminal args "all" / "head" / some number)
-- [ ] Split disk assemblies into different top/bottom half assemblies.
-  - 2026-11-23 chat -- we will assume y <= 0 goes to bottom half, y > 0 goes to top half.
-  - config file must respect this `y_split_mode`, prob with some structured info like "top", "bottom", or "all"
+- [ ] Possibly: single option box that shows files chosen, prefixes, etc.
 - [ ] Possibly: handle case where you pattern such that `x_mm`, `y_mm`, `z_mm` correspond to a different reference point in the subcomponent than its origin. Probably by providing the script with the name of the alternate point.
 - [ ] Main FPC patterning... current thoughts
   - basically 3 different kinds
@@ -137,4 +125,16 @@ I installed the **C# Dev Kit** extension, which gives VS Code debugging support.
   - rows go from top of disk (max +Y --> 0) to bottom (min -Y)
   - module numbers go from (min -X --> 0) to max +X
   - ignore `x_id`, which has something to do with IP
+- [x] Support multiple input pattern files for multiple disks in one batch.
+- [x] Have each pattern file able to make/update a separate assembly (or option to have separate or single assembly).
+  - 2026-11-23 mtg -- make tool support updating existing set of disk assembly files
+  - make a "map" or "config" file where user can enter one time the names of the SLDASM files that match up to names of pattern files
+  - maybe config file includes search dirs for these files so we don't have to do file picker, though it's not too important
+  - prob just YAML format, easy on my eyes
+  - when in mode of making new set of assemblies, the tool also makes a new config file for your future use
+  - "option" box in UI should prob preview what's about to happen (file matchups vs new asm, num of rows to process...)
+  - if easier this UI could just be in the terminal, and ask yes/no whether to proceed (similarly number of rows to process could have terminal args "all" / "head" / some number)
+- [x] Split disk assemblies into different top/bottom half assemblies.
+  - 2026-11-23 chat -- we will assume y <= 0 goes to bottom half, y > 0 goes to top half.
+  - config file must respect this `y_split_mode`, prob with some structured info like "top", "bottom", or "all"
 
