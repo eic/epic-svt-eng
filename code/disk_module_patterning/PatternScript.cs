@@ -9,11 +9,11 @@
 // and feature completion using LBNL cborg-coder.
 //
 // Input modes (decided by what the user picks in the first file dialog):
-//   * One or more pattern CSV files  -> each CSV builds a NEW assembly, and a YAML config file is
+//   * One or more pattern CSV files  -> each CSV builds a NEW assembly, and a config CSV file is
 //     generated mapping each CSV to its new assembly for future "update" runs.
-//   * A YAML config file             -> the config maps pattern CSVs to EXISTING assemblies; each
-//     assembly is opened, its previously patterned components are deleted, and the pattern is
-//     rebuilt from the CSV.
+//   * A config CSV file (headers: pattern,assembly,half) -> the config maps pattern CSVs to
+//     EXISTING assemblies; each assembly is opened, its previously patterned components are
+//     deleted, and the pattern is rebuilt from the CSV.
 //
 // Top/bottom split: One pattern CSV can populate two half-assemblies for a given disk.
 //   "top" contains those rows with y_mm > 0
@@ -48,37 +48,38 @@ class Program
     [STAThread] // Required for OpenFileDialog
     static void Main()
     {
-        // 1. Prompt for input files. The filter accepts CSVs and YAML; the run mode is
-        //    decided by the extension of what the user picks.
+        // 1. Prompt for input files. The run mode is decided by what the user picks:
+        //    a config CSV (headers pattern,assembly,half) means "update", anything
+        //    else means "build new assemblies".
         Log("Showing input file dialog...");
-        var inputPaths = GetFiles("Select Pattern CSV File(s), or a YAML Config File",
-            "Pattern CSV or YAML Config (*.csv;*.yml;*.yaml)|*.csv;*.yml;*.yaml|CSV Files (*.csv)|*.csv|YAML Config (*.yml;*.yaml)|*.yml;*.yaml");
+        var inputPaths = GetFiles("Select Pattern CSV File(s), or a Pattern Config CSV File",
+            "Pattern CSV or Config CSV (*.csv)|*.csv");
         if (inputPaths == null || inputPaths.Length == 0) return;
         Log($"Input file(s) selected: {string.Join("; ", inputPaths)}");
         SetLogFolder(Path.GetDirectoryName(inputPaths[0]));
 
         // 2. Decide the run mode from what was picked.
         List<DiskJob> jobs;
-        if (inputPaths.Length == 1 && IsYaml(inputPaths[0]))
+        if (inputPaths.Length == 1 && IsConfigCsv(inputPaths[0]))
         {
-            // YAML mode: config maps pattern CSVs to existing assemblies to update.
-            jobs = ReadYamlConfig(inputPaths[0]);
+            // Config mode: maps pattern CSVs to existing assemblies to update.
+            jobs = ReadCsvConfig(inputPaths[0]);
             if (jobs == null || jobs.Count == 0)
             {
-                Console.WriteLine("YAML config contained no usable pattern-file entries.");
+                Console.WriteLine("Config CSV contained no usable pattern-file entries.");
                 return;
             }
-            Log($"YAML config mode: {jobs.Count} disk(s) to update.");
+            Log($"Config CSV mode: {jobs.Count} disk(s) to update.");
         }
         else
         {
-            // CSV mode: each CSV builds a new assembly; a YAML config is generated for next time.
+            // CSV mode: each CSV builds a new assembly; a config CSV is generated for next time.
             // Ask whether to split each disk into top/bottom half assemblies at y = 0.
             bool split = AskSplitTopBottom();
             Log($"Top/bottom split requested: {split}");
 
             jobs = new List<DiskJob>();
-            foreach (string csv in inputPaths.Where(p => !IsYaml(p)))
+            foreach (string csv in inputPaths.Where(p => !IsConfigCsv(p)))
             {
                 // Disk name comes from the CSV filename prefix, e.g. "ED0" in "ED0_modules_cad.csv".
                 string diskName = Path.GetFileNameWithoutExtension(csv).Split('_')[0];
@@ -168,14 +169,15 @@ class Program
             else Log($"Disk '{job.DiskName}' FAILED; continuing with remaining disks.");
         }
 
-        // 9. In CSV mode, write a YAML config mapping each completed CSV to its assembly.
-        //    New assemblies are left UNSAVED in SOLIDWORKS - the user saves them (e.g. via
-        //    Windchill) - so the config records the suggested name instead of a real path.
+        // 9. In new-assembly mode, write a config CSV mapping each completed pattern CSV
+        //    to its assembly. New assemblies are left UNSAVED in SOLIDWORKS - the user
+        //    saves them (e.g. via Windchill) - so the config records the in-memory title
+        //    instead of a real path.
         if (completedJobs.Any(j => !j.UpdateExisting))
         {
-            string yamlPath = Path.Combine(Path.GetDirectoryName(completedJobs[0].CsvPath),
-                $"pattern_config_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.yml");
-            WriteYamlConfig(yamlPath, completedJobs.Where(j => !j.UpdateExisting).ToList());
+            string configPath = Path.Combine(Path.GetDirectoryName(completedJobs[0].CsvPath),
+                $"pattern_to_assembly_map_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.csv");
+            WriteCsvConfig(configPath, completedJobs.Where(j => !j.UpdateExisting).ToList());
         }
 
         Log("Pattern generation complete!");
@@ -585,74 +587,72 @@ class Program
     }
 
     // ------------------------------------------------------------------
-    // YAML config file
+    // Config CSV file (pattern,assembly,half)
     // ------------------------------------------------------------------
 
-    static bool IsYaml(string path) =>
-        path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) ||
-        path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase);
+    // A config CSV is a CSV whose header row is exactly the config format
+    // ("pattern,assembly,half"), distinguishing it from a pattern CSV.
+    static bool IsConfigCsv(string path)
+    {
+        try
+        {
+            string first = File.ReadLines(path).FirstOrDefault();
+            if (first == null) return false;
+            var headers = first.Split(',').Select(h => h.Trim().ToLowerInvariant()).ToArray();
+            return headers.Length >= 2 &&
+                headers[0] == "pattern" && headers[1] == "assembly";
+        }
+        catch { return false; }
+    }
 
-    // Minimal YAML reader for the config format this tool writes:
+    // Minimal config CSV reader for the format this tool writes:
     //
-    //   disks:
-    //     - pattern: ED0_modules_cad.csv
-    //       assembly: ED0_2026-12-04.SLDASM
-    //     - pattern: ED1_modules_cad.csv
-    //       assembly: ED1_TOP_2026-12-04.SLDASM
-    //       y_split_mode: top
-    //     - pattern: ED1_modules_cad.csv
-    //       assembly: ED1_BOT_2026-12-04.SLDASM
-    //       y_split_mode: bottom
+    //   pattern,assembly,half
+    //   ED0_modules_cad.csv,ED0_TOP_2026-12-04.SLDASM,top
+    //   ED0_modules_cad.csv,ED0_BOT_2026-12-04.SLDASM,bottom
+    //   ED1_modules_cad.csv,ED1_2026-12-04.SLDASM,both
     //
     // Paths are resolved relative to the config file's folder when not absolute.
-    // y_split_mode is optional per entry: "all" (default), "top" (y_mm > 0), or
-    // "bottom" (y_mm <= 0). Only "- pattern:" / "- assembly:" style entries are
-    // understood; comments (#) and blank lines are ignored. Returns null if the file
-    // can't be read.
-    static List<DiskJob> ReadYamlConfig(string yamlPath)
+    // "half" is optional per row: "both" (default), "top" (y_mm > 0), or "bottom"
+    // (y_mm <= 0). Blank lines are ignored. Returns null if the file can't be read.
+    static List<DiskJob> ReadCsvConfig(string configPath)
     {
         string[] lines;
-        try { lines = File.ReadAllLines(yamlPath); }
-        catch (Exception ex) { Console.WriteLine($"Could not read YAML config: {ex.Message}"); return null; }
+        try { lines = File.ReadAllLines(configPath); }
+        catch (Exception ex) { Console.WriteLine($"Could not read config CSV: {ex.Message}"); return null; }
 
-        string baseDir = Path.GetDirectoryName(Path.GetFullPath(yamlPath));
-        var jobs = new List<DiskJob>();
-        string currentPattern = null;
-        string currentSplit = "all";
+        if (lines.Length == 0) return new List<DiskJob>();
 
-        foreach (var raw in lines)
+        var headers = lines[0].Split(',').Select(h => h.Trim().ToLowerInvariant()).ToList();
+        int pPattern = headers.IndexOf("pattern");
+        int pAssembly = headers.IndexOf("assembly");
+        int pHalf = headers.IndexOf("half");
+        if (pPattern < 0 || pAssembly < 0)
         {
-            string line = raw.Trim();
-            if (line.Length == 0 || line.StartsWith("#")) continue;
+            Console.WriteLine("Config CSV is missing required headers (need pattern, assembly).");
+            return null;
+        }
 
-            int colon = line.IndexOf(':');
-            if (colon < 0) continue;
-            string key = line.Substring(0, colon).Trim();
-            string value = line.Substring(colon + 1).Trim().Trim('"', '\'');
+        string baseDir = Path.GetDirectoryName(Path.GetFullPath(configPath));
+        var jobs = new List<DiskJob>();
+        for (int i = 1; i < lines.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i])) continue;
+            var cols = lines[i].Split(',');
+            string pattern = cols[pPattern].Trim().Trim('"');
+            string assembly = cols[pAssembly].Trim().Trim('"');
+            if (pattern.Length == 0 || assembly.Length == 0) continue;
 
-            if (key == "pattern")
+            string half = pHalf >= 0 && pHalf < cols.Length ? cols[pHalf].Trim().Trim('"') : "both";
+            string diskName = Path.GetFileNameWithoutExtension(pattern).Split('_')[0];
+            jobs.Add(new DiskJob
             {
-                currentPattern = ResolvePath(baseDir, value);
-                currentSplit = "all";
-            }
-            else if (key == "y_split_mode" && currentPattern != null)
-            {
-                currentSplit = NormalizeSplitMode(value);
-            }
-            else if (key == "assembly" && currentPattern != null)
-            {
-                string diskName = Path.GetFileNameWithoutExtension(currentPattern).Split('_')[0];
-                jobs.Add(new DiskJob
-                {
-                    CsvPath = currentPattern,
-                    DiskName = diskName,
-                    AssemblyPath = ResolvePath(baseDir, value),
-                    UpdateExisting = true,
-                    YSplitMode = currentSplit
-                });
-                currentPattern = null;
-                currentSplit = "all";
-            }
+                CsvPath = ResolvePath(baseDir, pattern),
+                DiskName = diskName,
+                AssemblyPath = ResolvePath(baseDir, assembly),
+                UpdateExisting = true,
+                YSplitMode = NormalizeSplitMode(half)
+            });
         }
         return jobs;
     }
@@ -661,7 +661,7 @@ class Program
     {
         string v = (value ?? "").Trim().ToLowerInvariant();
         if (v == "top" || v == "bottom") return v;
-        if (v != "" && v != "all") Log($"Unrecognized y_split_mode '{value}' - using 'all'.");
+        if (v != "" && v != "all" && v != "both") Log($"Unrecognized half value '{value}' - using 'both'.");
         return "all";
     }
 
@@ -671,30 +671,23 @@ class Program
         return Path.IsPathRooted(path) ? path : Path.GetFullPath(Path.Combine(baseDir, path));
     }
 
-    static void WriteYamlConfig(string yamlPath, List<DiskJob> jobs)
+    static void WriteCsvConfig(string configPath, List<DiskJob> jobs)
     {
         var sw = new StringWriter();
-        sw.WriteLine("# Pattern tool config: maps each pattern CSV to the assembly it built.");
-        sw.WriteLine("# Re-pick this file in the tool to UPDATE these existing assemblies instead of making new ones.");
-        sw.WriteLine("# New assemblies are left unsaved by the tool, so 'assembly:' holds the in-memory title");
-        sw.WriteLine("# (e.g. Assem2). After you save an assembly (e.g. via Windchill), replace the title with");
-        sw.WriteLine("# the saved file's path or name so update mode can find it on disk.");
-        sw.WriteLine("disks:");
+        sw.WriteLine("pattern,assembly,half");
         foreach (var job in jobs)
         {
-            sw.WriteLine($"  - pattern: {Path.GetFileName(job.CsvPath)}");
-            sw.WriteLine($"    assembly: {Path.GetFileName(job.AssemblyPath)}");
-            if (job.YSplitMode != "all")
-                sw.WriteLine($"    y_split_mode: {job.YSplitMode}");
+            string half = job.YSplitMode == "all" ? "both" : job.YSplitMode;
+            sw.WriteLine($"{Path.GetFileName(job.CsvPath)},{Path.GetFileName(job.AssemblyPath)},{half}");
         }
         try
         {
-            File.WriteAllText(yamlPath, sw.ToString());
-            Log($"YAML config written: {yamlPath}");
+            File.WriteAllText(configPath, sw.ToString());
+            Log($"Config CSV written: {configPath}");
         }
         catch (Exception ex)
         {
-            Log($"Could not write YAML config: {ex.Message}");
+            Log($"Could not write config CSV: {ex.Message}");
         }
     }
 

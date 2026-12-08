@@ -35,42 +35,36 @@ Then when searching for the config with `type_id` of `B600`, the first one would
 1. Ensure SOLIDWORKS is running, and **open the subassembly or part you want to pattern** in SOLIDWORKS (this avoids browsing the filesystem, which matters because Windchill-managed workspace folders are not accessible to file dialogs).
 2. Run the compiled `.exe`.
 3. A file dialog will prompt you to select your input file(s). You can pick:
-   * **One or more pattern CSV files** (multi-select) — each CSV builds a **new** assembly, and a YAML config file is generated mapping each CSV to the assembly it built.
-   * **A YAML config file** — the config maps pattern CSVs to **existing** assemblies; each assembly is updated (preferably already open in SOLIDWORKS): its previously patterned components are deleted, the pattern is rebuilt from the CSV, and the assembly is saved.
+   * **One or more pattern CSV files** (multi-select) — each CSV builds a **new** assembly, and a config CSV file is generated mapping each CSV to the assembly it built.
+   * **A config CSV file** (headers `pattern,assembly,half`) — the config maps pattern CSVs to **existing** assemblies; each assembly is updated (preferably already open in SOLIDWORKS): its previously patterned components are deleted, the pattern is rebuilt from the CSV, and the assembly is saved.
 4. A dialog lists the documents **already open in SOLIDWORKS** — pick the subassembly or part to pattern from that list (no file browsing).
 5. A dialog will ask how many rows to process: **All rows**, or **First 10 rows** (quick test; the count is capped to the smallest CSV's actual row count). This applies per disk.
 6. The tool will automatically create (or update) the assemblies, process the CSVs, and build the patterns.
-7. **New assemblies are left open and unsaved in SOLIDWORKS** — you save them yourself (e.g. via Windchill). The generated YAML config records each new assembly's in-memory title (e.g. `Assem2`); after you save an assembly, replace its `assembly:` entry with the saved file's name or path (or just leave it and keep the assembly open — update mode also matches open documents by title).
+7. **New assemblies are left open and unsaved in SOLIDWORKS** — you save them yourself (e.g. via Windchill). The generated config CSV records each new assembly's in-memory title (e.g. `Assem2`); after you save an assembly, replace its `assembly` entry with the saved file's name or path (or just leave it and keep the assembly open — update mode also matches open documents by title).
 
 ### Component naming
 Each instance is renamed in the Feature Tree to `<disk_name> <type_id> R<row_index> M<mod_index>` (e.g. `ED0 B600 R4 M2`), where `<disk_name>` is the prefix of the CSV filename. (SOLIDWORKS appends its own `<1>`, `<2>`... instance suffix, which cannot be changed.) Note the name deliberately avoids a trailing dash-number (e.g. `M2-1`), because SOLIDWORKS would interpret that as the instance suffix and strip it. (This doesn't change the file name of the component.)
 
-### YAML config file
-When you pick one or more CSVs, the tool writes a `pattern_config_<date>_<time>.yml` next to them:
+### Config CSV file
+When you pick one or more pattern CSVs, the tool writes a `pattern_to_assembly_map_<date>_<time>.csv` next to them:
 
-```yaml
-# Pattern tool config: maps each pattern CSV to the assembly it built.
-# Re-pick this file in the tool to UPDATE these existing assemblies instead of making new ones.
-# New assemblies are left unsaved by the tool, so 'assembly:' holds the in-memory title
-# (e.g. Assem2). After you save an assembly (e.g. via Windchill), replace the title with
-# the saved file's path or name so update mode can find it on disk.
-disks:
-  - pattern: ED0_modules_cad.csv
-    assembly: Assem2
-    y_split_mode: top
-  - pattern: ED0_modules_cad.csv
-    assembly: Assem3
-    y_split_mode: bottom
+```csv
+pattern,assembly,half
+ED0_modules_cad.csv,Assem1,top
+ED0_modules_cad.csv,Assem2,bottom
+ED1_modules_cad.csv,Assem3,both
 ```
 
-Paths are resolved relative to the config file's folder when not absolute. An `assembly:` value that names a document **already open in SOLIDWORKS** (matched by path first, then by title) uses that in-memory document; otherwise it is treated as a file path and opened from disk. You can hand-edit this file (e.g. to point at different assemblies); only `pattern:` / `assembly:` / `y_split_mode:` entries are read, and `#` comment lines are ignored. Any `assembly:` names you enter there override the tool's naming convention.
+The `half` column is the user-facing name of the split mode: `both` (default), `top` (rows with `y_mm > 0`), or `bottom` (rows with `y_mm <= 0`).
+
+Paths are resolved relative to the config file's folder when not absolute. An `assembly` value that names a document **already open in SOLIDWORKS** (matched by path first, then by title) uses that in-memory document; otherwise it is treated as a file path and opened from disk. You can hand-edit this file (e.g. to point at different assemblies); the `pattern` / `assembly` / `half` columns are read, and blank lines are ignored. Any `assembly` names you enter there override the tool's naming convention.
 
 ### Top/bottom split
 When picking CSV files, a dialog asks whether to split each disk into top/bottom half assemblies at y = 0.
 
 The convention is that rows with `y_mm <= 0` go to the bottom half, whereas rows with `y_mm > 0` go to the top.
 
-If split mode is chosen, a given pattern CSV populates **both** half assemblies: the top-half assembly gets the rows with `y_mm > 0`, and the bottom-half assembly gets the rows with `y_mm <= 0`. The suggested names follow `<disk>_TOP_<date>.SLDASM` / `<disk>_BOT_<date>.SLDASM`, but the assemblies are not saved by the tool — the generated YAML config records each half with `y_split_mode: top` / `y_split_mode: bottom` and the in-memory assembly title (see the YAML section above). Entries without `y_split_mode`, or with `all`, pattern the whole disk. As above, the `assembly:` names in a hand-edited YAML file override this convention.
+If split mode is chosen, a given pattern CSV populates **both** half assemblies: the top-half assembly gets the rows with `y_mm > 0`, and the bottom-half assembly gets the rows with `y_mm <= 0`. The suggested names follow `<disk>_TOP_<date>.SLDASM` / `<disk>_BOT_<date>.SLDASM`, but the assemblies are not saved by the tool — the generated config CSV records each half with `half: top` / `half: bottom` and the in-memory assembly title (see the config CSV section above). A `half` value of `both` (or a missing/`all` value) patterns the whole disk. As above, the `assembly` names in a hand-edited config file override this convention.
 
 ### Logging
 Every run writes a timestamped log file `pattern_run_log_<date>_<time>.txt` into the same folder as the first selected input file, containing the same output shown in the console.
@@ -78,7 +72,7 @@ Every run writes a timestamped log file `pattern_run_log_<date>_<time>.txt` into
 ### Known limitations
 * The default assembly template preference in SOLIDWORKS must be valid; if it is missing, the tool falls back to searching the configured template folders for an `.asmdot` file.
 * The subassembly/part to pattern must be **open in SOLIDWORKS** and **saved** (it needs a file path to insert from). Unsaved documents are rejected with a message.
-* In YAML update mode, an `assembly:` entry that is neither an open document nor an existing file on disk is an error for that disk.
+* In config-CSV update mode, an `assembly` entry that is neither an open document nor an existing file on disk is an error for that disk.
 * The view is set to shaded at the end of the run.
 
 ## Example files
