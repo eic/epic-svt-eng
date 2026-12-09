@@ -1,6 +1,6 @@
 # SOLIDWORKS CSV Pattern Tool
 
-A standalone executable that reads a spreadsheet to generate a customized pattern of a subassembly in SOLIDWORKS. For each row in the CSV, the tool inserts the subassembly, selects the correct configuration, applies rotations and translations, renames the instance in the Feature Tree, and fixes it in place.
+A standalone executable that reads a spreadsheet to generate a customized pattern of a subassembly in SOLIDWORKS. For each row in the CSV, the tool inserts the subassembly, selects the correct configuration, applies rotations and translations, sets the instance's Component Reference property to be an identifier stating the disk, row, and module index number, and fixes it in place.
 
 ## Background
 Code was initially generated 2026-11-18 by Joe Silber (LBNL) using Gemini Pro initially, and then debugging and feature completion using LBNL cborg-coder.
@@ -16,9 +16,9 @@ The tool looks for specific column headers to map the data (column order does no
 * `type_id`: A string that matches (or is a substring of) the target configuration name in the subassembly.
 * `Rx_deg`, `Ry_deg`, `Rz_deg`: Rotations in degrees.
 * `x_mm`, `y_mm`, `z_mm`: Translations in millimeters.
-* `row_index`, `mod_index`: Used to generate the Feature Tree name for the instance (e.g., `ED0 B600 R4 M2`).
+* `row_index`, `mod_index`: Used to generate the Component Reference for the instance (e.g., `ED0 B600 R4 M2`).
 
-The disk name in the Feature Tree name comes from the CSV filename prefix — whatever comes before the first underscore (e.g. `ED0` in `ED0_modules_cad.csv`).
+The disk name in the Component Reference comes from the CSV filename prefix — whatever comes before the first underscore (e.g. `ED0` in `ED0_modules_cad.csv`).
 
 *Note: Any additional columns in your CSV (like `face_id`) will be safely ignored.*
 
@@ -43,7 +43,7 @@ Then when searching for the config with `type_id` of `B600`, the first one would
 7. **New assemblies are left open and unsaved in SOLIDWORKS** — you save them yourself (e.g. via Windchill). The generated config CSV records each new assembly's in-memory title (e.g. `Assem2`); after you save an assembly, replace its `assembly` entry with the saved file's name or path (or just leave it and keep the assembly open — update mode also matches open documents by title).
 
 ### Component naming
-Each instance is renamed in the Feature Tree to `<disk_name> <type_id> R<row_index> M<mod_index>` (e.g. `ED0 B600 R4 M2`), where `<disk_name>` is the prefix of the CSV filename. (SOLIDWORKS appends its own `<1>`, `<2>`... instance suffix, which cannot be changed.) Note the name deliberately avoids a trailing dash-number (e.g. `M2-1`), because SOLIDWORKS would interpret that as the instance suffix and strip it. (This doesn't change the file name of the component.)
+Each instance's **Component Reference** field is set to `<disk_name> <type_id> R<row_index> M<mod_index>` (e.g. `ED0 B600 R4 M2`), where `<disk_name>` is the prefix of the CSV filename.
 
 ### Config CSV file
 When you pick one or more pattern CSVs, the tool writes a `pattern_to_assembly_map_<date>_<time>.csv` next to them:
@@ -57,7 +57,7 @@ ED1_modules_cad.csv,Assem3,both
 
 The `half` column is the user-facing name of the split mode: `both` (default), `top` (rows with `y_mm > 0`), or `bottom` (rows with `y_mm <= 0`).
 
-Paths are resolved relative to the config file's folder when not absolute. An `assembly` value that names a document **already open in SOLIDWORKS** (matched by path first, then by title) uses that in-memory document; otherwise it is treated as a file path and opened from disk. You can hand-edit this file (e.g. to point at different assemblies); the `pattern` / `assembly` / `half` columns are read, and blank lines are ignored. Any `assembly` names you enter there override the tool's naming convention.
+Paths are resolved relative to the config file's folder when not absolute. The `assembly` value is the **title of the document open in SOLIDWORKS** (e.g. `EC-1016-8591.SLDASM`) — the tool works entirely with in-memory documents and never reads assemblies from disk. You can hand-edit this file (e.g. to point at different assemblies); the `pattern` / `assembly` / `half` columns are read, and blank lines are ignored. Any `assembly` names you enter there override the tool's naming convention.
 
 ### Top/bottom split
 When picking CSV files, a dialog asks whether to split each disk into top/bottom half assemblies at y = 0.
@@ -72,7 +72,7 @@ Every run writes a timestamped log file `pattern_run_log_<date>_<time>.txt` into
 ### Known limitations
 * The default assembly template preference in SOLIDWORKS must be valid; if it is missing, the tool falls back to searching the configured template folders for an `.asmdot` file.
 * The subassembly/part to pattern must be **open in SOLIDWORKS** and **saved** (it needs a file path to insert from). Unsaved documents are rejected with a message.
-* In config-CSV update mode, an `assembly` entry that is neither an open document nor an existing file on disk is an error for that disk.
+* In config-CSV update mode, an `assembly` title that doesn't match any document open in SOLIDWORKS is an error for that disk (the tool never reads assemblies from disk).
 * The view is set to shaded at the end of the run.
 
 ## Example files

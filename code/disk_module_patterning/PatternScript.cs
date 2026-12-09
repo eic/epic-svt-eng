@@ -2,8 +2,9 @@
 // ----------------
 // Compilation produces a standalone executable that reads one or more pattern CSVs to generate
 // customized patterns of a subassembly in SOLIDWORKS. For each row in a CSV, the tool inserts the
-// subassembly, selects the correct configuration, applies rotations and translations, renames the
-// instance in the Feature Tree, and fixes it in place.
+// subassembly, selects the correct configuration, applies rotations and translations, sets the
+// instance's Component Reference property to be a serial number identifying the disk, row, and
+// module, and fixes it in place.
 //
 // Code was initially generated 2026-11-18 by Joe Silber (LBNL) using Gemini Pro initially, and then debugging
 // and feature completion using LBNL cborg-coder.
@@ -40,7 +41,7 @@ class Program
     {
         public string CsvPath;
         public string DiskName;      // prefix of the CSV filename, e.g. "ED0"
-        public string AssemblyPath;  // new assembly to create, or existing one to update
+        public string AssemblyName;  // title of the assembly document in SOLIDWORKS (in-memory; never a file path)
         public bool UpdateExisting;
         public string YSplitMode = "all";   // "all", "top" (y_mm > 0), or "bottom" (y_mm <= 0)
     }
@@ -88,14 +89,14 @@ class Program
                 {
                     string topAsm = Path.Combine(outDir, $"{diskName}_TOP_{DateTime.Now:yyyy-MM-dd}.SLDASM");
                     string botAsm = Path.Combine(outDir, $"{diskName}_BOT_{DateTime.Now:yyyy-MM-dd}.SLDASM");
-                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = null, UpdateExisting = false, YSplitMode = "top" });
-                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = null, UpdateExisting = false, YSplitMode = "bottom" });
+                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyName = null, UpdateExisting = false, YSplitMode = "top" });
+                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyName = null, UpdateExisting = false, YSplitMode = "bottom" });
                     Log($"Disk '{diskName}': CSV={csv} -> new unsaved assemblies (suggested names {topAsm} for y_mm > 0 and {botAsm} for y_mm <= 0)");
                 }
                 else
                 {
                     string outAsm = Path.Combine(outDir, $"{diskName}_{DateTime.Now:yyyy-MM-dd}.SLDASM");
-                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyPath = null, UpdateExisting = false });
+                    jobs.Add(new DiskJob { CsvPath = csv, DiskName = diskName, AssemblyName = null, UpdateExisting = false });
                     Log($"Disk '{diskName}': CSV={csv} -> new unsaved assembly (suggested name {outAsm})");
                 }
             }
@@ -211,8 +212,8 @@ class Program
         // so it has no path yet - only this title identifies it.
         if (ok)
         {
-            job.AssemblyPath = asmDoc.GetTitle();
-            Log($"Generated assembly title: {job.AssemblyPath}");
+            job.AssemblyName = asmDoc.GetTitle();
+            Log($"Generated assembly title: {job.AssemblyName}");
         }
 
         // Deliberately NOT saved or closed here: the user saves the assembly via
@@ -220,10 +221,10 @@ class Program
         return ok;
     }
 
-    // Update the assembly mapped in the YAML config: delete its previously patterned
-    // components, and rebuild the pattern from the CSV. If the assembly is already open
-    // in SOLIDWORKS, the in-memory document is used (no disk access); otherwise it is
-    // opened from disk.
+    // Update the assembly mapped in the config CSV: delete its previously patterned
+    // components, and rebuild the pattern from the CSV. The assembly must already be
+    // open in SOLIDWORKS (matched by path or title) - the tool never reads assemblies
+    // from disk, which matters for Windchill-managed files.
     static bool RunUpdateJob(SldWorks swApp, DiskJob job, string subAssyPath, string subTitle,
         string[] availableConfigs, int maxRows)
     {
@@ -231,64 +232,63 @@ class Program
         if (lines == null) return false;
 
         ModelDoc2 asmDoc = null;
-        // Prefer an already-open document: match by path first, then by title (the YAML
-        // may record the in-memory title of an assembly that was never saved to disk).
-        var open = FindOpenDoc(swApp, job.AssemblyPath) ?? FindOpenDoc(swApp, null, job.AssemblyPath);
+        // The config's assembly value is a document TITLE, not a file path - the tool
+        // works entirely with in-memory documents and never touches the filesystem
+        // for assemblies. Match the open document by title.
+        var open = FindOpenDoc(swApp, null, job.AssemblyName);
         if (open != null)
         {
             asmDoc = open.Model;
-            Log($"Using already-open assembly '{open.Title}' for '{job.AssemblyPath}'.");
+            Log($"Using already-open assembly '{open.Title}'.");
         }
         else
         {
-            if (string.IsNullOrEmpty(job.AssemblyPath) || !File.Exists(job.AssemblyPath))
-            {
-                Log($"Error: mapped assembly does not exist and is not open in SOLIDWORKS: {job.AssemblyPath}");
-                return false;
-            }
-
-            int openErr = 0, openWarn = 0;
-            Log($"Opening existing assembly {job.AssemblyPath}...");
-            asmDoc = swApp.OpenDoc6(job.AssemblyPath, (int)swDocumentTypes_e.swDocASSEMBLY,
-                (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref openErr, ref openWarn);
-            Log($"OpenDoc6 returned. Error code: {openErr}, Warning code: {openWarn}");
-            if (asmDoc == null)
-            {
-                Log($"Error: failed to open {job.AssemblyPath} (error code {openErr}).");
-                return false;
-            }
+            Log($"Error: mapped assembly '{job.AssemblyName}' is not open in SOLIDWORKS.");
+            Log("Open it in SOLIDWORKS (e.g. from Windchill) and re-run; the tool never reads assemblies from disk.");
+            return false;
         }
 
-        // Delete every component whose name starts with this disk's name (i.e. previously
-        // patterned instances like "ED0 B600 R4 M2"). Other components are left alone.
+        // Delete every existing top-level instance of the subcomponent we are about to
+        // pattern, so the pattern is rebuilt from scratch. Other components are left
+        // alone. GetComponents(true) returns top-level components only.
+        Log($"Looking for existing instances of '{subTitle}' ({subAssyPath}) in '{asmDoc.GetTitle()}'...");
         var asm = (AssemblyDoc)asmDoc;
         int deleted = 0;
-        var comps = (object[])asm.GetComponents(false);
+        var comps = (object[])asm.GetComponents(true);
+        string subFileName = System.IO.Path.GetFileName(subAssyPath);
         if (comps != null)
         {
             foreach (Component2 comp in comps)
             {
-                string name = comp != null ? comp.Name2 : null;
-                if (string.IsNullOrEmpty(name)) continue;
-                // Name2 is "<feature name>-<instance>"; the feature name is what we set.
-                string featName = name.Split('-')[0];
-                if (!featName.StartsWith(job.DiskName + " ", StringComparison.OrdinalIgnoreCase)) continue;
+                if (comp == null) continue;
+                string path = comp.GetPathName() ?? "";
+                string name = comp.Name2 ?? "";
+                // Match by full path, or fall back to matching the document file name
+                // (paths can differ in case or location, e.g. via Windchill).
+                bool isSub =
+                    (!string.IsNullOrEmpty(path) &&
+                        (string.Equals(path, subAssyPath, StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(System.IO.Path.GetFileName(path), subFileName, StringComparison.OrdinalIgnoreCase)));
+                if (!isSub || string.IsNullOrEmpty(name)) continue;
 
-                if (asmDoc.Extension.SelectByID2(name, "COMPONENT", 0, 0, 0, false, 0, null,
-                        (int)swSelectOption_e.swSelectOptionDefault))
+                if (comp.Select4(false, null, false))
                 {
                     asmDoc.Extension.DeleteSelection2((int)swDeleteSelectionOptions_e.swDelete_Children);
                     deleted++;
                 }
+                else
+                {
+                    Log($"  could not select '{name}' for deletion.");
+                }
             }
         }
-        Log($"Deleted {deleted} previously patterned component(s) from {job.AssemblyPath}.");
+        Log($"Deleted {deleted} existing instance(s) of the subcomponent from '{asmDoc.GetTitle()}'.");
 
         bool ok = PatternIntoAssembly(swApp, asm, asmDoc, job, subAssyPath, subTitle, availableConfigs, lines, maxRows);
 
         if (ok)
         {
-            Log($"Saving updated assembly {job.AssemblyPath}...");
+            Log($"Saving updated assembly '{asmDoc.GetTitle()}'...");
             int saveErr = 0, saveWarn = 0;
             asmDoc.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref saveErr, ref saveWarn);
             Log($"Save3 returned. Error code: {saveErr}, Warning code: {saveWarn}");
@@ -297,7 +297,7 @@ class Program
         }
 
         // Only close documents we opened ourselves; leave user-open documents alone.
-        if (open == null) { try { swApp.CloseDoc(asmDoc.GetTitle()); } catch { } }
+        // (Update mode now only ever uses documents the user already had open.)
         return ok;
     }
 
@@ -376,31 +376,19 @@ class Program
 
                 if (comp == null) continue;
 
-                // Rename the component instance in the feature tree.
-                // NOTE: the name must NOT end in "-<digits>" - SOLIDWORKS parses a
-                // trailing dash-number as the instance suffix and strips it from the
-                // base name (e.g. "..._M2-1" becomes "..._M2"). Hence "M{modIndex}".
+                // Set the Component Reference field.
                 string rowId = row[C("row_index")];
                 string modIndex = row[C("mod_index")];
                 string newName = $"{job.DiskName} {typeId} R{rowId} M{modIndex}";
 
-                // Rename the component's feature in the tree directly (the component
-                // feature's name IS the component name). Component2.Name2 is unreliable
-                // on freshly inserted components, so we go through the feature.
-                string actualName = comp.Name2;
                 try
                 {
-                    Feature feat = (Feature)asmDoc.FirstFeature();
-                    while (feat != null)
-                    {
-                        if (feat.Name == actualName) { feat.Name = newName; break; }
-                        feat = (Feature)feat.GetNextFeature();
-                    }
-                    Log($"Row {i}: renamed '{actualName}' -> '{comp.Name2}'");
+                    comp.ComponentReference = newName;
+                    Log($"Row {i}: set component reference to '{comp.ComponentReference}'");
                 }
                 catch (Exception ex)
                 {
-                    Log($"Row {i}: rename failed: {ex.Message}");
+                    Log($"Row {i}: setting component reference failed: {ex.Message}");
                 }
 
                 // Parse and convert units (deg to rad, mm to m)
@@ -505,13 +493,19 @@ class Program
     }
 
     // Find an open document by path (case-insensitive) or, when path is null/empty,
-    // by title. Returns null if not found.
+    // by title. When a path is given but no open document has that exact path (e.g.
+    // the config holds a bare file name, or Windchill opened it from a different
+    // location), fall back to matching the document title against the path's file
+    // name. Returns null if not found.
     static OpenDocInfo FindOpenDoc(SldWorks swApp, string path, string title = null)
     {
         var docs = ListOpenDocs(swApp);
         if (!string.IsNullOrEmpty(path))
         {
-            return docs.FirstOrDefault(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase));
+            var byPath = docs.FirstOrDefault(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (byPath != null) return byPath;
+            string fileName = System.IO.Path.GetFileName(path);
+            return docs.FirstOrDefault(d => string.Equals(d.Title, fileName, StringComparison.OrdinalIgnoreCase));
         }
         if (!string.IsNullOrEmpty(title))
         {
@@ -649,7 +643,7 @@ class Program
             {
                 CsvPath = ResolvePath(baseDir, pattern),
                 DiskName = diskName,
-                AssemblyPath = ResolvePath(baseDir, assembly),
+                AssemblyName = assembly,
                 UpdateExisting = true,
                 YSplitMode = NormalizeSplitMode(half)
             });
@@ -678,7 +672,7 @@ class Program
         foreach (var job in jobs)
         {
             string half = job.YSplitMode == "all" ? "both" : job.YSplitMode;
-            sw.WriteLine($"{Path.GetFileName(job.CsvPath)},{Path.GetFileName(job.AssemblyPath)},{half}");
+            sw.WriteLine($"{Path.GetFileName(job.CsvPath)},{job.AssemblyName},{half}");
         }
         try
         {
