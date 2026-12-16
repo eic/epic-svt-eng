@@ -423,11 +423,37 @@ namespace DiskInsertTool
                     case SimpleFilletFeatureData2 fi:
                         fi.AccessSelections(null, null);
                         lines.Add($"    fillet: r={fi.DefaultRadius * 1000:0.###} edges={fi.GetEdgeCount()} type={fi.Type}");
+                        try
+                        {
+                            var edges = fi.Edges as object[];
+                            if (edges != null)
+                                foreach (Edge edge in edges)
+                                {
+                                    var p0 = ((Vertex)edge.GetStartVertex()).GetPoint();
+                                                                        var p1 = ((Vertex)edge.GetEndVertex()).GetPoint();
+                                                                        lines.Add($"      fillet edge: ({p0[0] * 1000:0.##},{p0[1] * 1000:0.##},{p0[2] * 1000:0.##}) -> " +
+                                                                                  $"({p1[0] * 1000:0.##},{p1[1] * 1000:0.##},{p1[2] * 1000:0.##})");
+                                }
+                        }
+                        catch (Exception ex) { lines.Add($"      fillet edges read failed: {ex.Message}"); }
                         fi.ReleaseSelectionAccess();
                         break;
                     case ChamferFeatureData2 ch:
                         ch.AccessSelections(null, null);
                         lines.Add($"    chamfer: type={ch.Type} edges={ch.GetEdgeCount()}");
+                        try
+                        {
+                            var edges = ch.Edges as object[];
+                            if (edges != null)
+                                foreach (Edge edge in edges)
+                                {
+                                    var p0 = ((Vertex)edge.GetStartVertex()).GetPoint();
+                                                                        var p1 = ((Vertex)edge.GetEndVertex()).GetPoint();
+                                                                        lines.Add($"      chamfer edge: ({p0[0] * 1000:0.##},{p0[1] * 1000:0.##},{p0[2] * 1000:0.##}) -> " +
+                                                                                  $"({p1[0] * 1000:0.##},{p1[1] * 1000:0.##},{p1[2] * 1000:0.##})");
+                                }
+                        }
+                        catch (Exception ex) { lines.Add($"      chamfer edges read failed: {ex.Message}"); }
                         ch.ReleaseSelectionAccess();
                         break;
                 }

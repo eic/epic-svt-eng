@@ -83,7 +83,15 @@ namespace DiskInsertTool
                                                                     try { SaveGeneratedPart(newPart, exeDir, prm.BuildCount); }
                                                                     catch (Exception ex) { Log.Error($"Could not save generated part: {ex.Message}"); }
                                                                 }
-                                    try { sw.App.CloseDoc(newPartTitle); }
+                                    try
+                                                                                                    {
+                                                                                                        // SaveAs2 can rename the in-memory document to the exported
+                                                                                                        // SLDPRT filename. Close the current title, not just PartN.
+                                                                                                        string currentTitle = newPart.GetTitle();
+                                                                                                        sw.App.CloseDoc(currentTitle);
+                                                                                                        if (!string.Equals(currentTitle, newPartTitle, StringComparison.OrdinalIgnoreCase))
+                                                                                                            Log.Info($"Closed generated part '{currentTitle}' (created as '{newPartTitle}').");
+                                                                                                    }
                                                                 catch (Exception ex) { Log.Error($"Could not close generated part '{newPartTitle}': {ex.Message}"); }
                                 }
                             }

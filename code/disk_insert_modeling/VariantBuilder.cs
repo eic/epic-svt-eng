@@ -159,6 +159,21 @@ namespace DiskInsertTool
                                         var topPlate = BuildJoiningPlate(g, true);
                                         Rename(topPlate, "Boss-Extrude3 - top joining plate");
                                         Check("after top joining plate");
+
+                                        var bosses = BuildInletBosses(g);
+                                        Rename(bosses, "Boss-Extrude1 - inlet bosses");
+                                        Check("after inlet bosses");
+
+                                        var holes = BuildInletHoles(g);
+                                        Rename(holes, "Cut-Extrude7 - inlet holes");
+                                        Check("after inlet holes");
+
+                                        var clearances = BuildInletClearances(g);
+                                        Rename(clearances, "Cut-Extrude1 - inlet boss clearances thru bottom plate where needed");
+                                        Check("after inlet clearances");
+
+                                        ApplyFinishingFeatures(g);
+                                        Check("after finishing features");
         }
 
         // ------------------------------------------------------------------
@@ -570,8 +585,6 @@ namespace DiskInsertTool
                     double y1 = g.BandCenterY + g.BandWidthY / 2;
                     double z = top ? 0.1 : -6.2;
                     SelectPlane("Front Plane");
-                    var plane = (RefPlane)_fm.InsertRefPlane(8, z * MM, 0, 0, 0, 0);
-                    if (plane == null) throw new InvalidOperationException("Could not create joining-plate reference plane.");
                     _sm.InsertSketch(true);
                     _sm.AddToDB = true;
 
@@ -603,6 +616,7 @@ namespace DiskInsertTool
                         }
                     }
                     var plateSketch = (Sketch)_sm.ActiveSketch;
+                                        foreach (var line in SwSession.DescribeSketch((Feature)((dynamic)plateSketch))) Log.Info("plate transform " + line.Trim());
                                         var plateFeature = (Feature)((dynamic)plateSketch);
                                         plateFeature.Name = top ? "Sketch18" : "Sketch15";
                                         _sm.AddToDB = false;
@@ -615,13 +629,13 @@ namespace DiskInsertTool
                         throw new InvalidOperationException($"Could not select {(top ? "top" : "bottom")} plate sketch.");
 
                     var f = _fm.FeatureExtrusion3(
-                        true, false, top,
+                                            true, false, !top,
                         (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondThroughAll,
                         1 * MM, 0,
                         false, false, false, false, 0, 0,
                         false, false, false, false,
                         true, false, false,
-                        (int)swStartConditions_e.swStartSketchPlane, 0, false);
+                                            (int)swStartConditions_e.swStartOffset, Math.Abs(z) * MM, z < 0);
                     _doc.ClearSelection2(true);
                     if (f == null) throw new InvalidOperationException($"Joining plate extrusion returned null (top={top}).");
                     return f;
@@ -657,7 +671,212 @@ namespace DiskInsertTool
                     }
                 }
 
-                // ------------------------------------------------------------------
+                Feature BuildInletBosses(InsertGeometry g)
+                        {
+                            SelectPlane("Front Plane");
+                            _sm.InsertSketch(true);
+                            _sm.AddToDB = true;
+                            foreach (var c in InletCenters())
+                                _sm.CreateCircle(c.x * MM, c.y * MM, 0, (c.x + 6) * MM, c.y * MM, 0);
+                            _sm.AddToDB = false;
+                            var sketch = (Sketch)_sm.ActiveSketch;
+                            var feature = (Feature)((dynamic)sketch);
+                            feature.Name = "Sketch12";
+                            _sm.InsertSketch(true);
+                            _doc.ClearSelection2(true);
+                            if (!feature.Select2(false, 0)) throw new InvalidOperationException("Could not select inlet-boss sketch.");
+                            var f = _fm.FeatureExtrusion3(
+                                true, false, true,
+                                (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondThroughNext,
+                                3.5 * MM, 0,
+                                false, false, false, false, 0, 0,
+                                false, false, false, false,
+                                true, false, false,
+                                (int)swStartConditions_e.swStartOffset, 6.2 * MM, true);
+                            _doc.ClearSelection2(true);
+                            if (f == null) throw new InvalidOperationException("Inlet boss extrusion returned null.");
+                            return f;
+                        }
+
+                        Feature BuildInletHoles(InsertGeometry g)
+                        {
+                            SelectPlane("Front Plane");
+                            _sm.InsertSketch(true);
+                            _sm.AddToDB = true;
+                            var radii = new[] { 4.25, 4.5, 4.375 };
+                            var centers = InletCenters();
+                            for (int i = 0; i < centers.Length; i++)
+                                _sm.CreateCircle(centers[i].x * MM, centers[i].y * MM, 0,
+                                    (centers[i].x + radii[i]) * MM, centers[i].y * MM, 0);
+                            _sm.AddToDB = false;
+                            var sketch = (Sketch)_sm.ActiveSketch;
+                            var feature = (Feature)((dynamic)sketch);
+                            feature.Name = "Sketch13";
+                            _sm.InsertSketch(true);
+                            _doc.ClearSelection2(true);
+                            if (!feature.Select2(false, 0)) throw new InvalidOperationException("Could not select inlet-hole sketch.");
+                            var inletBodies = ((object[])((PartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                                                            .Cast<Body2>().Where(b =>
+                                                            {
+                                                                var box = (double[])b.GetBodyBox();
+                                                                return box[2] * 1000 < -9.0;
+                                                            }).ToArray();
+                            foreach (var body in inletBodies) body.Select2(true, SelData(0));
+                            var f = _fm.FeatureCut4(
+                                false, false, false,
+                                (int)swEndConditions_e.swEndCondThroughAllBoth, (int)swEndConditions_e.swEndCondThroughAll,
+                                0, 0,
+                                false, false, false, false, 0, 0,
+                                false, false, false, false,
+                                false, false, false, false, false, false,
+                                (int)swStartConditions_e.swStartSketchPlane, 0, false, false);
+                            _doc.ClearSelection2(true);
+                            if (f == null) throw new InvalidOperationException("Inlet-hole cut returned null.");
+                            var scope = (ExtrudeFeatureData2)f.GetDefinition();
+                            scope.AccessSelections(_doc, null);
+                            scope.FeatureScope = true;
+                            scope.AutoSelect = false;
+                            scope.FeatureScopeBodies = inletBodies;
+                            scope.ReleaseSelectionAccess();
+                            if (!f.ModifyDefinition(scope, _doc, null))
+                                throw new InvalidOperationException("Could not set inlet-hole feature scope.");
+                            _doc.EditRebuild3();
+                            return f;
+                        }
+
+                        Feature BuildInletClearances(InsertGeometry g)
+                        {
+                            SelectPlane("Front Plane");
+                            _sm.InsertSketch(true);
+                            _sm.AddToDB = true;
+                            foreach (var c in InletCenters().Take(2))
+                                _sm.CreateCircle(c.x * MM, c.y * MM, 0, (c.x + 7) * MM, c.y * MM, 0);
+                            _sm.AddToDB = false;
+                            var sketch = (Sketch)_sm.ActiveSketch;
+                            var feature = (Feature)((dynamic)sketch);
+                            feature.Name = "Sketch19";
+                            _sm.InsertSketch(true);
+                            _doc.ClearSelection2(true);
+                            if (!feature.Select2(false, 0)) throw new InvalidOperationException("Could not select inlet-clearance sketch.");
+                                                        var clearanceBodies = ((object[])((PartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                                                            .Cast<Body2>().Where(b =>
+                                                            {
+                                                                var box = (double[])b.GetBodyBox();
+                                                                return box[2] * 1000 < -6.5 && box[5] * 1000 > -0.5;
+                                                            }).ToArray();
+                                                        foreach (var body in clearanceBodies) body.Select2(true, SelData(0));
+                            var f = _fm.FeatureCut4(
+                                false, false, false,
+                                (int)swEndConditions_e.swEndCondThroughAllBoth, (int)swEndConditions_e.swEndCondThroughAll,
+                                0, 0,
+                                false, false, false, false, 0, 0,
+                                false, false, false, false,
+                                false, false, false, false, false, false,
+                                (int)swStartConditions_e.swStartSketchPlane, 0, false, false);
+                            _doc.ClearSelection2(true);
+                            if (f == null) throw new InvalidOperationException("Inlet-clearance cut returned null.");
+                            var scope = (ExtrudeFeatureData2)f.GetDefinition();
+                            scope.AccessSelections(_doc, null);
+                            scope.FeatureScope = true;
+                            scope.AutoSelect = false;
+                            scope.FeatureScopeBodies = clearanceBodies;
+                            scope.ReleaseSelectionAccess();
+                            if (!f.ModifyDefinition(scope, _doc, null))
+                                throw new InvalidOperationException("Could not set inlet-clearance feature scope.");
+                            _doc.EditRebuild3();
+                            return f;
+                        }
+
+                        static (double x, double y)[] InletCenters() => new[]
+                        {
+                            (-389.1446, 225.979),
+                            (-407.3544, 191.213),
+                            (398.7326, 208.596)
+                        };
+
+                        void ApplyFinishingFeatures(InsertGeometry g)
+                        {
+                            // Reference order: right inlet body, right bottom body, left inlet body,
+                            // left bottom body. Each receives external/internal 0.5 mm fillets,
+                            // followed by the 0.6 x 0.2 mm glue-joint chamfer.
+                            var recipes = new[]
+                            {
+                                new { Name = "right-inlet", X = 1, Z = -9.7, Fillet = "Fillet1", Chamfer = "Chamfer5" },
+                                new { Name = "right-bottom", X = 1, Z = -7.2, Fillet = "Fillet2", Chamfer = "Chamfer6" },
+                                new { Name = "left-inlet", X = -1, Z = -9.7, Fillet = "Fillet10", Chamfer = "Chamfer3" },
+                                new { Name = "left-bottom", X = -1, Z = -7.2, Fillet = "Fillet4", Chamfer = "Chamfer2" }
+                            };
+                            foreach (var recipe in recipes)
+                            {
+                                var body = ((object[])((PartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                                    .Cast<Body2>().Single(b =>
+                                    {
+                                        var box = (double[])b.GetBodyBox();
+                                        double cx = (box[0] + box[3]) * 500.0;
+                                        return Math.Sign(cx) == recipe.X && Math.Abs(box[2] * 1000 - recipe.Z) < 0.2;
+                                    });
+                                var edgeObjects = body.GetEdges() as object[];
+                                                                if (edgeObjects == null) throw new InvalidOperationException($"No edges returned for {recipe.Name}.");
+                                                                var edges = edgeObjects.Cast<Edge>().ToList();
+                                                                Log.Info($"{recipe.Name}: body={body.Name}, edges={edges.Count}, z={recipe.Z}");
+                                double plateZ = recipe.Z < -8 ? -0.2 : 1.1;
+                                var external = edges.Where(e => IsExternalPlateEdge(e, plateZ)).ToList();
+                                Log.Info($"{recipe.Fillet}: {recipe.Name}, external edges={external.Count}");
+                                                                foreach (var edge in external.Take(1))
+                                                                {
+                                                                    var p0 = ((Vertex)edge.GetStartVertex()).GetPoint();
+                                                                    var p1 = ((Vertex)edge.GetEndVertex()).GetPoint();
+                                                                    Log.Info($"  candidate edge: ({p0[0] * 1000:0.##},{p0[1] * 1000:0.##},{p0[2] * 1000:0.##}) -> ({p1[0] * 1000:0.##},{p1[1] * 1000:0.##},{p1[2] * 1000:0.##})");
+                                                                }
+                                _doc.ClearSelection2(true);
+                                                                foreach (var edge in external.Take(1)) ((Entity)edge).Select4(true, SelData(0));
+                                                                Log.Info($"Selected fillet edges: {_doc.SelectionManager.GetSelectedObjectCount2(-1)}");
+                                var fillet = _fm.FeatureFillet(0, 0.5 * MM, 2, 0, null, null, null);
+                                _doc.ClearSelection2(true);
+                                if (fillet == null) throw new InvalidOperationException($"Fillet failed for {recipe.Name}.");
+                                Rename(fillet, recipe.Fillet);
+
+                                var chamferEdges = edges.Where(e => IsGlueJointEdge(e, plateZ)).ToList();
+                                Log.Info($"{recipe.Chamfer}: {recipe.Name}, chamfer edges={chamferEdges.Count}");
+                                _doc.ClearSelection2(true);
+                                foreach (var edge in chamferEdges) ((Entity)edge).Select4(true, SelData(0));
+                                var chamfer = _fm.InsertFeatureChamfer(2, 0, 0.6 * MM, 0.2 * MM, 0, 0, 0, 0);
+                                _doc.ClearSelection2(true);
+                                if (chamfer == null) throw new InvalidOperationException($"Chamfer failed for {recipe.Name}.");
+                                Rename(chamfer, recipe.Chamfer);
+                            }
+                        }
+
+                        static bool IsExternalPlateEdge(Edge edge, double z)
+                        {
+                            var v0 = edge.GetStartVertex() as Vertex;
+                            var v1 = edge.GetEndVertex() as Vertex;
+                            if (v0 == null || v1 == null) return false;
+                            var p0 = v0.GetPoint() as double[];
+                            var p1 = v1.GetPoint() as double[];
+                            if (p0 == null || p1 == null) return false;
+                            // External plate perimeter edges lie on the outer Z face and have
+                            // substantial X/Y extent; internal corrugation edges are excluded.
+                            double length = Math.Sqrt(Math.Pow(p1[0] - p0[0], 2) + Math.Pow(p1[1] - p0[1], 2));
+                            double radial0 = Math.Sqrt(p0[0] * p0[0] + p0[1] * p0[1]) * 1000;
+                            double radial1 = Math.Sqrt(p1[0] * p1[0] + p1[1] * p1[1]) * 1000;
+                            bool outer = radial0 > 450 && radial1 > 450;
+                            return outer && length * 1000 > 5 && Math.Abs(p0[2] * 1000 - z) < 0.2 && Math.Abs(p1[2] * 1000 - z) < 0.2;
+                        }
+
+                        static bool IsGlueJointEdge(Edge edge, double z)
+                        {
+                            var v0 = edge.GetStartVertex() as Vertex;
+                            var v1 = edge.GetEndVertex() as Vertex;
+                            if (v0 == null || v1 == null) return false;
+                            var p0 = v0.GetPoint() as double[];
+                            var p1 = v1.GetPoint() as double[];
+                            if (p0 == null || p1 == null) return false;
+                            double length = Math.Sqrt(Math.Pow(p1[0] - p0[0], 2) + Math.Pow(p1[1] - p0[1], 2));
+                            return length * 1000 > 5 && Math.Abs(p0[2] * 1000 - z) < 0.2 && Math.Abs(p1[2] * 1000 - z) < 0.2;
+                        }
+
+                        // ------------------------------------------------------------------
         // Selection / naming helpers
         // ------------------------------------------------------------------
 
