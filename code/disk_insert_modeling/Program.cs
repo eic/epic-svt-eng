@@ -68,7 +68,16 @@ namespace DiskInsertTool
                                 Log.Info($"New part '{newPartTitle}' created (build {buildNumber}).");
 
                                 var builder = new VariantBuilder(sw.App, newPart);
-                                builder.BuildCore(new InsertGeometry());
+                                builder.BuildCore(new InsertGeometry
+                                {
+                                    ExternalFilletRadius = prm.ExternalFilletRadius,
+                                    InternalFilletRadius = prm.InternalFilletRadius,
+                                    GlueJointChamferLengthX = prm.GlueJointChamferLengthX,
+                                    GlueJointChamferHeightY = prm.GlueJointChamferHeightY,
+                                    InletBossOuterDiameter = prm.InletBossOuterDiameter,
+                                    InletClearanceHoleDiameter = prm.InletClearanceHoleDiameter,
+                                    InletHoleDiameterAt = prm.InletHoleDiameterAt
+                                });
                                                             Log.Info($"Build {buildNumber} complete; closing generated part.");
                                 return 0;
                             }
@@ -97,7 +106,13 @@ namespace DiskInsertTool
                             }
             }
 
-            // --open <path>: open a fresh read-only reference for this inspection run.
+            if (mode == "testblockfillet")
+                        {
+                            TestBlockFillet(sw.App);
+                            return 0;
+                        }
+
+                        // --open <path>: open a fresh read-only reference for this inspection run.
             string openPath = Arg(args, "--open");
                         if (openPath == null)
                         {
@@ -131,6 +146,9 @@ namespace DiskInsertTool
                                 case "testcut":
                                     TestCut(reference);
                                     return 0;
+                                                                case "testfillet":
+                                                                    TestFillet(reference);
+                                                                    return 0;
                                 default:
                                     Log.Error($"Unknown mode '{mode}'.");
                                     return 3;
@@ -210,12 +228,18 @@ namespace DiskInsertTool
                             if (wanted.Count > 0 && !wanted.Any(w => string.Equals(w, f.Name, StringComparison.OrdinalIgnoreCase))) continue;
                 bool sup = false; try { sup = f.IsSuppressed(); } catch { }
                 if (sup) continue;
-                if (!fm.EditRollback((int)swMoveRollbackBarTo_e.swMoveRollbackBarToAfterFeature, f.Name))
+                bool before = System.Environment.GetEnvironmentVariable("DISK_TRACE_BEFORE") == "1";
+                var rollbackPosition = before
+                    ? swMoveRollbackBarTo_e.swMoveRollbackBarToBeforeFeature
+                    : swMoveRollbackBarTo_e.swMoveRollbackBarToAfterFeature;
+                if (!fm.EditRollback((int)rollbackPosition, f.Name))
                 { Log.Info($"  rollback to '{f.Name}' failed"); continue; }
-                Log.Info($"--- after {f.Name} ---");
+                Log.Info($"--- {(before ? "before" : "after")} {f.Name} ---");
                                 foreach (var line in SwSession.DescribeFeatureData(f)) Log.Info(line);
                                                 if (System.Environment.GetEnvironmentVariable("DISK_TRACE_FACES") == "1")
                                                     foreach (var line in SwSession.DescribeBodyFaces(model)) Log.Info(line);
+                                                if (System.Environment.GetEnvironmentVariable("DISK_TRACE_EDGES") == "1")
+                                                    foreach (var line in SwSession.DescribeBodyEdges(model)) Log.Info(line);
                 foreach (var b in SwSession.DescribeBodies(model)) Log.Info(b);
             }
             fm.EditRollback((int)swMoveRollbackBarTo_e.swMoveRollbackBarToEnd, "");
@@ -291,7 +315,66 @@ namespace DiskInsertTool
                             model.ClearSelection2(true);
                         }
 
-                        static string Arg(string[] args, string name)
+                        static void TestFillet(ModelDoc2 model)
+                                {
+                                    var body = ((object[])((PartDoc)model).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                                        .Cast<Body2>().FirstOrDefault();
+                                    if (body == null) throw new InvalidOperationException("Reference body not found.");
+                                    var edge = ((object[])body.GetEdges()).Cast<Edge>().FirstOrDefault(e =>
+                                    {
+                                        var p0 = ((Vertex)e.GetStartVertex()).GetPoint();
+                                        var p1 = ((Vertex)e.GetEndVertex()).GetPoint();
+                                        return Math.Abs(p0[2] * 1000 + 0.2) < 0.01 && Math.Abs(p1[2] * 1000 + 0.2) < 0.01;
+                                    });
+                                    if (edge == null) throw new InvalidOperationException("Reference edge not found.");
+                                    model.ClearSelection2(true);
+                                    ((Entity)edge).Select4(true, null);
+                                    double[] radii = { 0.0005 };
+            double[] setbacks = { 0.0 };
+            double[] pointRadii = { 0.0005 };
+                                                var f = model.FeatureManager.IFeatureFillet(0, 0.0005, 0, 0, 1,
+                                                    ref radii[0], 0, ref setbacks[0], 0, ref pointRadii[0]);
+                                    Log.Info("Reference fillet returned: " + (f == null ? "null" : f.Name));
+                                    model.ClearSelection2(true);
+                                }
+
+                                static void TestBlockFillet(SldWorks app)
+                                        {
+                                            var doc = VariantBuilder.NewPart(app);
+                                            string title = doc.GetTitle();
+                                            try
+                                            {
+                                                doc.ClearSelection2(true);
+                                                doc.Extension.SelectByID2("Front Plane", "PLANE", 0, 0, 0, false, 0, null, 0);
+                                                var sm = doc.SketchManager;
+                                                sm.InsertSketch(true);
+                                                sm.AddToDB = true;
+                                                sm.CreateCornerRectangle(-0.01, -0.01, 0, 0.01, 0.01, 0);
+                                                sm.AddToDB = false;
+                                                sm.InsertSketch(true);
+                                                doc.ClearSelection2(true);
+                                                var sk = SwSession.TopLevelFeatures(doc).Last(f => f.GetTypeName2() == "ProfileFeature");
+                                                sk.Select2(false, 0);
+                                                var boss = doc.FeatureManager.FeatureExtrusion3(true, false, false, 0, 0, 0.01, 0,
+                                                    false, false, false, false, 0, 0, false, false, false, false,
+                                                    true, false, false, 0, 0, false);
+                                                if (boss == null) throw new InvalidOperationException("Block boss failed.");
+                                                var body = ((object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                                                    .Cast<Body2>().First();
+                                                var edge = ((object[])body.GetEdges()).Cast<Edge>().First();
+                                                doc.ClearSelection2(true);
+                                                ((Entity)edge).Select4(true, null);
+                                                double[] radii = { 0.0005 };
+                double[] setbacks = { 0.0 };
+                double[] pointRadii = { 0.0005 };
+                var f = doc.FeatureManager.IFeatureFillet(0, 0.0005, 0, 0, 1,
+                    ref radii[0], 0, ref setbacks[0], 0, ref pointRadii[0]);
+                                                Log.Info("Block fillet returned: " + (f == null ? "null" : f.Name));
+                                            }
+                                            finally { app.CloseDoc(title); }
+                                        }
+
+                                        static string Arg(string[] args, string name)
         {
             for (int i = 0; i < args.Length - 1; i++)
                 if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase)) return args[i + 1];

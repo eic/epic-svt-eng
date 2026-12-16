@@ -30,6 +30,43 @@ namespace DiskInsertTool
         [YamlMember(Alias = "module_offset_y")]
         public double ModuleOffsetY { get; set; }
 
+        [YamlMember(Alias = "external_fillet_radius")]
+        public double ExternalFilletRadius { get; set; } = 0.5;
+
+        [YamlMember(Alias = "internal_fillet_radius")]
+        public double InternalFilletRadius { get; set; } = 0.5;
+
+        [YamlMember(Alias = "glue_joint_chamfer_length_x")]
+        public double GlueJointChamferLengthX { get; set; } = 0.6;
+
+        [YamlMember(Alias = "glue_joint_chamfer_height_y")]
+        public double GlueJointChamferHeightY { get; set; } = 0.2;
+
+        [YamlMember(Alias = "inlet_boss_outer_diameter")]
+        public double InletBossOuterDiameter { get; set; } = 12.0;
+
+        [YamlMember(Alias = "inlet_clearance_hole_diameter")]
+        public double InletClearanceHoleDiameter { get; set; } = 14.0;
+
+        [YamlMember(Alias = "inlet_hole_diameters_by_position")]
+        public Dictionary<int, double> InletHoleDiametersByPosition { get; set; } = new Dictionary<int, double>();
+
+        public double InletHoleDiameterAt(int position)
+        {
+            if (InletHoleDiametersByPosition == null || InletHoleDiametersByPosition.Count == 0)
+                throw new InvalidDataException("inlet_hole_diameters_by_position must define at least one position.");
+            var points = InletHoleDiametersByPosition.OrderBy(p => p.Key).ToArray();
+            if (position <= points[0].Key) return points[0].Value;
+            if (position >= points[points.Length - 1].Key) return points[points.Length - 1].Value;
+            for (int i = 1; i < points.Length; i++)
+            {
+                if (position > points[i].Key) continue;
+                double fraction = (double)(position - points[i - 1].Key) / (points[i].Key - points[i - 1].Key);
+                return points[i - 1].Value + fraction * (points[i].Value - points[i - 1].Value);
+            }
+            return points[points.Length - 1].Value;
+        }
+
                 [YamlMember(Alias = "build_count")]
                 public int BuildCount { get; set; }
 
@@ -107,6 +144,22 @@ namespace DiskInsertTool
                 throw new InvalidDataException("Missing or non-positive YAML values: " + string.Join(", ", missing));
             if (ModuleMinWidthY > ModuleMaxWidthY)
                 throw new InvalidDataException("module_min_width_y must not exceed module_max_width_y.");
+            if (missing.Count > 0)
+                throw new InvalidDataException("Missing or non-positive YAML values: " + string.Join(", ", missing));
+            if (ExternalFilletRadius <= 0) missing.Add("external_fillet_radius");
+            if (InternalFilletRadius <= 0) missing.Add("internal_fillet_radius");
+            if (GlueJointChamferLengthX <= 0) missing.Add("glue_joint_chamfer_length_x");
+            if (GlueJointChamferHeightY <= 0) missing.Add("glue_joint_chamfer_height_y");
+            if (InletBossOuterDiameter <= 0) missing.Add("inlet_boss_outer_diameter");
+            if (InletClearanceHoleDiameter <= 0) missing.Add("inlet_clearance_hole_diameter");
+            if (InletHoleDiametersByPosition == null || InletHoleDiametersByPosition.Count == 0)
+                missing.Add("inlet_hole_diameters_by_position");
+            else if (InletHoleDiametersByPosition.Any(p => p.Key < 0 || p.Value <= 0))
+                throw new InvalidDataException("Inlet hole positions must be non-negative and diameters must be positive.");
+            if (InletClearanceHoleDiameter < InletBossOuterDiameter)
+                throw new InvalidDataException("inlet_clearance_hole_diameter must not be smaller than inlet_boss_outer_diameter.");
+            if (missing.Count > 0)
+                throw new InvalidDataException("Missing or non-positive YAML values: " + string.Join(", ", missing));
                         if (SaveEveryNBuilds <= 0)
                                                     throw new InvalidDataException("save_every_n_builds must be a positive integer.");
         }
@@ -114,6 +167,12 @@ namespace DiskInsertTool
         public override string ToString() =>
             $"module_length_x={ModuleLengthX} mm, module_min_width_y={ModuleMinWidthY} mm, " +
             $"module_max_width_y={ModuleMaxWidthY} mm, module_offset_x={ModuleOffsetX} mm, " +
-            $"module_offset_y={ModuleOffsetY} mm";
+            $"module_offset_y={ModuleOffsetY} mm, external_fillet_radius={ExternalFilletRadius} mm, " +
+            $"internal_fillet_radius={InternalFilletRadius} mm, " +
+            $"glue_joint_chamfer_length_x={GlueJointChamferLengthX} mm, " +
+            $"glue_joint_chamfer_height_y={GlueJointChamferHeightY} mm, " +
+            $"inlet_boss_outer_diameter={InletBossOuterDiameter} mm, " +
+            $"inlet_clearance_hole_diameter={InletClearanceHoleDiameter} mm, " +
+            $"inlet_hole_diameters_by_position=[{string.Join(", ", InletHoleDiametersByPosition.OrderBy(p => p.Key).Select(p => p.Key + ":" + p.Value + " mm"))}]";
     }
 }

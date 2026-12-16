@@ -422,18 +422,19 @@ namespace DiskInsertTool
                         break;
                     case SimpleFilletFeatureData2 fi:
                         fi.AccessSelections(null, null);
-                        lines.Add($"    fillet: r={fi.DefaultRadius * 1000:0.###} edges={fi.GetEdgeCount()} type={fi.Type}");
+                        lines.Add($"    fillet: r={fi.DefaultRadius * 1000:0.###} edges={fi.GetEdgeCount()} type={fi.Type} " +
+                                  $"multiple={fi.IsMultipleRadius} omit={fi.OmitAttachedEdges} asymmetric={fi.AsymmetricFillet}");
                         try
                         {
-                            var edges = fi.Edges as object[];
-                            if (edges != null)
-                                foreach (Edge edge in edges)
-                                {
-                                    var p0 = ((Vertex)edge.GetStartVertex()).GetPoint();
-                                                                        var p1 = ((Vertex)edge.GetEndVertex()).GetPoint();
-                                                                        lines.Add($"      fillet edge: ({p0[0] * 1000:0.##},{p0[1] * 1000:0.##},{p0[2] * 1000:0.##}) -> " +
-                                                                                  $"({p1[0] * 1000:0.##},{p1[1] * 1000:0.##},{p1[2] * 1000:0.##})");
-                                }
+                            for (int i = 0; i < fi.GetEdgeCount(); i++)
+                            {
+                                var edge = fi.IGetEdges(i);
+                                if (edge == null) continue;
+                                var p0 = ((Vertex)edge.GetStartVertex()).GetPoint();
+                                var p1 = ((Vertex)edge.GetEndVertex()).GetPoint();
+                                lines.Add($"      fillet edge: ({p0[0] * 1000:0.##},{p0[1] * 1000:0.##},{p0[2] * 1000:0.##}) -> " +
+                                          $"({p1[0] * 1000:0.##},{p1[1] * 1000:0.##},{p1[2] * 1000:0.##})");
+                            }
                         }
                         catch (Exception ex) { lines.Add($"      fillet edges read failed: {ex.Message}"); }
                         fi.ReleaseSelectionAccess();
@@ -443,15 +444,15 @@ namespace DiskInsertTool
                         lines.Add($"    chamfer: type={ch.Type} edges={ch.GetEdgeCount()}");
                         try
                         {
-                            var edges = ch.Edges as object[];
-                            if (edges != null)
-                                foreach (Edge edge in edges)
-                                {
-                                    var p0 = ((Vertex)edge.GetStartVertex()).GetPoint();
-                                                                        var p1 = ((Vertex)edge.GetEndVertex()).GetPoint();
-                                                                        lines.Add($"      chamfer edge: ({p0[0] * 1000:0.##},{p0[1] * 1000:0.##},{p0[2] * 1000:0.##}) -> " +
-                                                                                  $"({p1[0] * 1000:0.##},{p1[1] * 1000:0.##},{p1[2] * 1000:0.##})");
-                                }
+                            for (int i = 0; i < ch.GetEdgeCount(); i++)
+                            {
+                                var edge = ch.IGetEdges(i);
+                                if (edge == null) continue;
+                                var p0 = ((Vertex)edge.GetStartVertex()).GetPoint();
+                                var p1 = ((Vertex)edge.GetEndVertex()).GetPoint();
+                                lines.Add($"      chamfer edge: ({p0[0] * 1000:0.##},{p0[1] * 1000:0.##},{p0[2] * 1000:0.##}) -> " +
+                                          $"({p1[0] * 1000:0.##},{p1[1] * 1000:0.##},{p1[2] * 1000:0.##})");
+                            }
                         }
                         catch (Exception ex) { lines.Add($"      chamfer edges read failed: {ex.Message}"); }
                         ch.ReleaseSelectionAccess();
@@ -489,6 +490,46 @@ namespace DiskInsertTool
                     }
                     return lines;
                 }
+
+        public static List<string> DescribeBodyEdges(ModelDoc2 model)
+        {
+            var lines = new List<string>();
+            var bodies = ((object[])((PartDoc)model).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                .Cast<Body2>().ToList();
+            foreach (var body in bodies)
+            {
+                var box = (double[])body.GetBodyBox();
+                if (Math.Abs(box[0] * 1000) < 300 || Math.Abs(box[3] * 1000) > 430 ||
+                    box[1] * 1000 < 160 || box[1] * 1000 > 250) continue;
+                lines.Add($"  edge list for {body.Name}:");
+                foreach (Edge edge in (object[])body.GetEdges())
+                {
+                    var start = edge.GetStartVertex() as Vertex;
+                    var end = edge.GetEndVertex() as Vertex;
+                    if (start == null || end == null) continue;
+                    var p0 = start.GetPoint() as double[];
+                    var p1 = end.GetPoint() as double[];
+                    if (p0 == null || p1 == null) continue;
+                    double dx = (p1[0] - p0[0]) * 1000;
+                    double dy = (p1[1] - p0[1]) * 1000;
+                    double dz = (p1[2] - p0[2]) * 1000;
+                    if (Math.Abs(dy) > 0.01 || Math.Abs(dz) > 0.01 || Math.Abs(dx) < 1) continue;
+                    var adjacent = edge.GetTwoAdjacentFaces2() as object[];
+                    string faces = "";
+                    if (adjacent != null)
+                        foreach (Face2 face in adjacent)
+                        {
+                            var fb = (double[])face.GetBox();
+                            var surf = (Surface)face.GetSurface();
+                            string kind = surf.IsPlane() ? "plane" : surf.IsCylinder() ? "cyl" : "other";
+                            faces += $" [{kind} box=({fb[0] * 1000:0.##},{fb[1] * 1000:0.##},{fb[2] * 1000:0.##})..({fb[3] * 1000:0.##},{fb[4] * 1000:0.##},{fb[5] * 1000:0.##})]";
+                        }
+                    lines.Add($"    X edge ({p0[0] * 1000:0.###},{p0[1] * 1000:0.###},{p0[2] * 1000:0.###}) -> " +
+                              $"({p1[0] * 1000:0.###},{p1[1] * 1000:0.###},{p1[2] * 1000:0.###}) len={Math.Abs(dx):0.###}{faces}");
+                }
+            }
+            return lines;
+        }
 
                 public static List<string> DescribeBodies(ModelDoc2 model)
         {

@@ -8,7 +8,23 @@ module_max_width_y: 36    # mm, widest module extent along Y
 module_offset_x: -19      # mm, module origin offset along X
 module_offset_y: -16      # mm, module origin offset along Y
 
+# Finishing features, in millimeters.
+external_fillet_radius: 0.5
+internal_fillet_radius: 0.5
+glue_joint_chamfer_length_x: 0.6
+glue_joint_chamfer_height_y: 0.2
+
+# Inlet bosses and concentric holes, in millimeters.
+inlet_boss_outer_diameter: 12.0
+inlet_clearance_hole_diameter: 14.0
+# Diameters are linearly interpolated between adjacent position definitions.
+inlet_hole_diameters_by_position:
+  0: 10.5
+  11: 9.0
+  13: 8.5
+  23: 6.0
+
 # Number of in-memory parts created by DiskInsertTool.
-build_count: 311
+build_count: 353
 # Save every Nth generated part as SLDPRT; always close generated parts afterward.
 save_every_n_builds: 5
