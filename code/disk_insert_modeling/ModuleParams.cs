@@ -30,6 +30,9 @@ namespace DiskInsertTool
         [YamlMember(Alias = "module_offset_y")]
         public double ModuleOffsetY { get; set; }
 
+        [YamlMember(Alias = "corrugation_fillet_radius")]
+        public double CorrugationFilletRadius { get; set; } = 5.0;
+
         [YamlMember(Alias = "external_fillet_radius")]
         public double ExternalFilletRadius { get; set; } = 0.5;
 
@@ -146,6 +149,7 @@ namespace DiskInsertTool
                 throw new InvalidDataException("module_min_width_y must not exceed module_max_width_y.");
             if (missing.Count > 0)
                 throw new InvalidDataException("Missing or non-positive YAML values: " + string.Join(", ", missing));
+            if (CorrugationFilletRadius <= 0) missing.Add("corrugation_fillet_radius");
             if (ExternalFilletRadius <= 0) missing.Add("external_fillet_radius");
             if (InternalFilletRadius <= 0) missing.Add("internal_fillet_radius");
             if (GlueJointChamferLengthX <= 0) missing.Add("glue_joint_chamfer_length_x");
@@ -167,7 +171,8 @@ namespace DiskInsertTool
         public override string ToString() =>
             $"module_length_x={ModuleLengthX} mm, module_min_width_y={ModuleMinWidthY} mm, " +
             $"module_max_width_y={ModuleMaxWidthY} mm, module_offset_x={ModuleOffsetX} mm, " +
-            $"module_offset_y={ModuleOffsetY} mm, external_fillet_radius={ExternalFilletRadius} mm, " +
+            $"module_offset_y={ModuleOffsetY} mm, corrugation_fillet_radius={CorrugationFilletRadius} mm, " +
+            $"external_fillet_radius={ExternalFilletRadius} mm, " +
             $"internal_fillet_radius={InternalFilletRadius} mm, " +
             $"glue_joint_chamfer_length_x={GlueJointChamferLengthX} mm, " +
             $"glue_joint_chamfer_height_y={GlueJointChamferHeightY} mm, " +

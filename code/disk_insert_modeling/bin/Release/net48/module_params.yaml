@@ -8,7 +8,8 @@ module_max_width_y: 36    # mm, widest module extent along Y
 module_offset_x: -19      # mm, module origin offset along X
 module_offset_y: -16      # mm, module origin offset along Y
 
-# Finishing features, in millimeters.
+# Corrugation and finishing features, in millimeters.
+corrugation_fillet_radius: 5.0
 external_fillet_radius: 0.5
 internal_fillet_radius: 0.5
 glue_joint_chamfer_length_x: 0.6
@@ -25,6 +26,6 @@ inlet_hole_diameters_by_position:
   23: 6.0
 
 # Number of in-memory parts created by DiskInsertTool.
-build_count: 353
+build_count: 393
 # Save every Nth generated part as SLDPRT; always close generated parts afterward.
 save_every_n_builds: 5

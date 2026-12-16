@@ -70,6 +70,7 @@ namespace DiskInsertTool
                                 var builder = new VariantBuilder(sw.App, newPart);
                                 builder.BuildCore(new InsertGeometry
                                 {
+                                    BendRadius = prm.CorrugationFilletRadius,
                                     ExternalFilletRadius = prm.ExternalFilletRadius,
                                     InternalFilletRadius = prm.InternalFilletRadius,
                                     GlueJointChamferLengthX = prm.GlueJointChamferLengthX,

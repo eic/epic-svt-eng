@@ -169,8 +169,10 @@ namespace DiskInsertTool
                                         Rename(topPlate, "Boss-Extrude3 - top joining plate");
                                         Check("after top joining plate");
 
+                                        NameJoinedBodies();
+                                        Check("after naming joined bodies");
+
                                         var bosses = BuildInletBosses(g);
-                                        Rename(bosses, "Boss-Extrude1 - inlet bosses");
                                         Check("after inlet bosses");
 
                                         var holes = BuildInletHoles(g);
@@ -683,24 +685,43 @@ namespace DiskInsertTool
                     }
                 }
 
+                void NameJoinedBodies()
+                {
+                    var bodies = ((object[])((PartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                        .Cast<Body2>().ToList();
+                    if (bodies.Count != 4)
+                        throw new InvalidOperationException($"Expected four joined bodies, found {bodies.Count}.");
+                    foreach (var body in bodies)
+                    {
+                        var box = (double[])body.GetBodyBox();
+                        double cx = (box[0] + box[3]) * 500.0;
+                        double cz = (box[2] + box[5]) * 500.0;
+                        string name = cx < 0
+                            ? (cz < -3.5 ? "BOT-L" : "TOP-L")
+                            : (cz < -3.5 ? "BOT-R" : "TOP-R");
+                        body.Name = name;
+                        Log.Info($"Joined body renamed {name}: X center={cx:0.###} mm, Z center={cz:0.###} mm.");
+                    }
+                }
+
+                Body2 NamedBody(string name)
+                {
+                    var body = ((object[])((PartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                        .Cast<Body2>().SingleOrDefault(b => string.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase));
+                    if (body == null) throw new InvalidOperationException($"Named body '{name}' was not found.");
+                    return body;
+                }
+
                 Feature BuildInletBosses(InsertGeometry g)
                         {
-                    // BOT-L receives the even-position boss (position 12 here).
-                    // TOP-R receives the odd-position bosses (11 and 13 here).
-                    // TOP-L and BOT-R receive no bosses.
+                    // Reference Boss-Extrude1 - inlet bosses: one shared feature,
+                    // 3.5 mm blind in direction 1 and Through Next in direction 2.
                     var targets = new[]
                     {
-                        new { Position = 12, Center = InletCenter(12), Body = FindFinishedBody(-1, -7.2) },
-                        new { Position = 11, Center = InletCenter(11), Body = FindFinishedBody(1, -5.9) },
-                        new { Position = 13, Center = InletCenter(13), Body = FindFinishedBody(1, -5.9) }
+                        new { Position = 12, Center = InletCenter(12), Body = NamedBody("BOT-L") },
+                        new { Position = 11, Center = InletCenter(11), Body = NamedBody("TOP-R") },
+                        new { Position = 13, Center = InletCenter(13), Body = NamedBody("TOP-R") }
                     };
-                    foreach (var target in targets)
-                    {
-                        var box = (double[])target.Body.GetBodyBox();
-                        Log.Info($"Boss target position {target.Position}: {target.Body.Name}, " +
-                                 $"box=[{box[0] * 1000:0.##},{box[1] * 1000:0.##},{box[2] * 1000:0.##}].." +
-                                 $"[{box[3] * 1000:0.##},{box[4] * 1000:0.##},{box[5] * 1000:0.##}]");
-                    }
                             SelectPlane("Front Plane");
                             _sm.InsertSketch(true);
                             _sm.AddToDB = true;
@@ -711,18 +732,15 @@ namespace DiskInsertTool
                             _sm.AddToDB = false;
                             var sketch = (Sketch)_sm.ActiveSketch;
                             var feature = (Feature)((dynamic)sketch);
-                            feature.Name = "Sketch12";
+                    feature.Name = "Sketch12";
                             _sm.InsertSketch(true);
                             _doc.ClearSelection2(true);
-                            if (!feature.Select2(false, 0)) throw new InvalidOperationException("Could not select inlet-boss sketch.");
-                    foreach (var target in targets)
-                    {
-                        bool selected = _ext.SelectByID2(target.Body.Name, "SOLIDBODY", 0, 0, 0, true, 0, null, 0);
-                        Log.Info($"Select boss body {target.Body.Name}: {selected}");
-                    }
-                    Log.Info($"Boss pre-feature selections={_doc.SelectionManager.GetSelectedObjectCount2(-1)}");
+                    if (!feature.Select2(false, 0))
+                        throw new InvalidOperationException("Could not select inlet-boss sketch.");
+                    foreach (var target in targets.Distinct())
+                        _ext.SelectByID2(target.Body.Name, "SOLIDBODY", 0, 0, 0, true, 0, null, 0);
                     var f = _fm.FeatureExtrusion3(
-                        true, true, true,
+                        true, true, false,
                                 (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondThroughNext,
                                 3.5 * MM, 0,
                                 false, false, false, false, 0, 0,
@@ -730,42 +748,33 @@ namespace DiskInsertTool
                                 true, false, false,
                         (int)swStartConditions_e.swStartOffset, 6.2 * MM, true);
                             _doc.ClearSelection2(true);
-                            if (f == null) throw new InvalidOperationException("Inlet boss extrusion returned null.");
+                    if (f == null) throw new InvalidOperationException("Inlet boss extrusion returned null.");
                     var scope = (ExtrudeFeatureData2)f.GetDefinition();
                     scope.AccessSelections(_doc, null);
                     scope.FeatureScope = true;
                     scope.AutoSelect = false;
                     scope.Merge = true;
-                    scope.BothDirections = false;
-                    scope.ReverseDirection = true;
+                    scope.BothDirections = true;
+                    scope.ReverseDirection = false;
                     scope.FeatureScopeBodies = targets.Select(t => t.Body).Distinct().ToArray();
-                    Log.Info($"Boss scope count={scope.GetFeatureScopeBodiesCount()} auto={scope.AutoSelect} scope={scope.FeatureScope}");
-                    var scopedBodies = scope.FeatureScopeBodies as object[];
-                    if (scopedBodies != null)
-                        foreach (Body2 scoped in scopedBodies)
-                            Log.Info($"Boss scope body: {scoped.Name}");
-                    Log.Info($"Boss definition merge={scope.Merge} both={scope.BothDirections} reverse={scope.ReverseDirection} " +
-                             $"offset={scope.FromOffsetDistance * 1000:0.###} offsetReverse={scope.FromOffsetReverse} " +
-                             $"end1={(swEndConditions_e)scope.GetEndCondition(true)} depth={scope.GetDepth(true) * 1000:0.###}");
                     scope.ReleaseSelectionAccess();
                     if (!f.ModifyDefinition(scope, _doc, null))
                         throw new InvalidOperationException("Could not set inlet-boss feature scope.");
                     _doc.EditRebuild3();
+                    Rename(f, "Boss-Extrude1 - inlet bosses");
                     foreach (var line in SwSession.DescribeBodies(_doc)) Log.Info("post-boss " + line.Trim());
-                    Log.Info("Inlet bosses: BOT-L position 12; TOP-R positions 11 and 13.");
                             return f;
                         }
 
                         Feature BuildInletHoles(InsertGeometry g)
                         {
-                            // The position-12 hole in BOT-L is blind through the first
-                            // wall only. The odd-position holes in TOP-R pass through
-                            // the boss and its first wall, not the entire body.
+                            // Reference Cut-Extrude7: Through Next from the boss-end
+                            // sketch plane, not a blind cut through the channel walls.
                             var targets = new[]
                             {
-                                new { Position = 12, Center = InletCenter(12), Body = FindFinishedBody(-1, -9.7) },
-                                new { Position = 11, Center = InletCenter(11), Body = FindFinishedBody(1, -9.7) },
-                                new { Position = 13, Center = InletCenter(13), Body = FindFinishedBody(1, -9.7) }
+                                new { Position = 12, Center = InletCenter(12), Body = NamedBody("BOT-L") },
+                                new { Position = 11, Center = InletCenter(11), Body = NamedBody("TOP-R") },
+                                new { Position = 13, Center = InletCenter(13), Body = NamedBody("TOP-R") }
                             };
                             // Bodies are reclassified after the boss feature: BOT-L and
                             // TOP-R now extend to Z=-9.7; BOT-R and TOP-L do not.
@@ -786,10 +795,11 @@ namespace DiskInsertTool
                             _sm.InsertSketch(true);
                             _doc.ClearSelection2(true);
                             if (!feature.Select2(false, 0)) throw new InvalidOperationException("Could not select inlet-hole sketch.");
-                            foreach (var target in targets) target.Body.Select2(true, SelData(0));
+                            // Keep only the sketch selected while creating the cut. Body
+                            // scope is assigned explicitly through the feature definition.
                             var f = _fm.FeatureCut4(
                                 false, false, false,
-                                (int)swEndConditions_e.swEndCondThroughNext, (int)swEndConditions_e.swEndCondBlind,
+                                (int)swEndConditions_e.swEndCondThroughAllBoth, (int)swEndConditions_e.swEndCondThroughAll,
                                 0, 0,
                                 false, false, false, false, 0, 0,
                                 false, false, false, false,
@@ -801,12 +811,14 @@ namespace DiskInsertTool
                             scope.AccessSelections(_doc, null);
                             scope.FeatureScope = true;
                             scope.AutoSelect = false;
+                            scope.SetEndCondition(true, (int)swEndConditions_e.swEndCondThroughNext);
+                            scope.SetDepth(true, 0);
                             scope.FeatureScopeBodies = targets.Select(t => t.Body).ToArray();
                             scope.ReleaseSelectionAccess();
                             if (!f.ModifyDefinition(scope, _doc, null))
                                 throw new InvalidOperationException("Could not set inlet-hole feature scope.");
                             _doc.EditRebuild3();
-                            Log.Info("Inlet holes: BOT-L position 12 first wall; TOP-R positions 11 and 13 first wall.");
+                            Log.Info("Inlet holes: Through Next at BOT-L position 12 and TOP-R positions 11 and 13.");
                             return f;
                         }
 
@@ -830,12 +842,12 @@ namespace DiskInsertTool
                             if (!feature.Select2(false, 0)) throw new InvalidOperationException("Could not select inlet-clearance sketch.");
                                                         // BOT-R is the largest-X, smallest-Z body. Its
                                                         // clearance holes allow the TOP-R bosses to pass through.
-                                                        var clearanceBodies = new[] { FindFinishedBody(1, -7.2) };
+                                                        var clearanceBodies = new[] { NamedBody("BOT-R") };
                                                         foreach (var body in clearanceBodies) body.Select2(true, SelData(0));
                                                         Log.Info($"Inlet-clearance scope: {string.Join(", ", clearanceBodies.Select(b => b.Name))}");
                             var f = _fm.FeatureCut4(
                                 false, false, false,
-                                (int)swEndConditions_e.swEndCondThroughAllBoth, (int)swEndConditions_e.swEndCondThroughAll,
+                                (int)swEndConditions_e.swEndCondThroughNext, (int)swEndConditions_e.swEndCondBlind,
                                 0, 0,
                                 false, false, false, false, 0, 0,
                                 false, false, false, false,
@@ -877,14 +889,14 @@ namespace DiskInsertTool
                             // the YZ-parallel face nearest X=0.
                             var recipes = new[]
                             {
-                                new { Name = "right-inlet", X = 1, Z = -9.7, External = "Fillet1", Internal = "Fillet14", Chamfer = "Chamfer5" },
-                                new { Name = "right-bottom", X = 1, Z = -7.2, External = "Fillet2", Internal = "Fillet13", Chamfer = "Chamfer6" },
-                                new { Name = "left-inlet", X = -1, Z = -9.7, External = "Fillet10", Internal = "Fillet15", Chamfer = "Chamfer3" },
-                                new { Name = "left-bottom", X = -1, Z = -5.9, External = "Fillet4", Internal = "Fillet16", Chamfer = "Chamfer2" }
+                                new { Name = "TOP-R", X = 1, Z = -9.7, External = "Fillet1", Internal = "Fillet14", Chamfer = "Chamfer5" },
+                                new { Name = "BOT-R", X = 1, Z = -7.2, External = "Fillet2", Internal = "Fillet13", Chamfer = "Chamfer6" },
+                                new { Name = "BOT-L", X = -1, Z = -9.7, External = "Fillet10", Internal = "Fillet15", Chamfer = "Chamfer3" },
+                                new { Name = "TOP-L", X = -1, Z = -5.9, External = "Fillet4", Internal = "Fillet16", Chamfer = "Chamfer2" }
                             };
                             foreach (var recipe in recipes)
                             {
-                                var body = FindFinishedBody(recipe.X, recipe.Z);
+                                var body = NamedBody(recipe.Name);
                                 var edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
                                 Log.Info($"{recipe.Name}: body={body.Name}, edges={edges.Count}, z={recipe.Z}");
 
@@ -892,13 +904,14 @@ namespace DiskInsertTool
                                 Log.Info($"{recipe.External}: {recipe.Name}, external X-parallel edges={external.Count}");
                                 CreateFillet(external, g.ExternalFilletRadius, recipe.External, recipe.Name);
 
-                                body = FindFinishedBody(recipe.X, recipe.Z);
+                                body = NamedBody(recipe.Name);
                                 edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
-                                var internalEdges = edges.Where(e => IsInternalCornerEdge(e, recipe.Z)).ToList();
+                                var internalEdges = edges.Where(e => IsInternalCornerEdge(e, recipe.Z) &&
+                                    external.Any(x => EdgeDistanceMm(e, x) <= g.BendRadius + 0.05)).ToList();
                                 Log.Info($"{recipe.Internal}: {recipe.Name}, internal X-parallel edges={internalEdges.Count}");
                                 CreateFillet(internalEdges, g.InternalFilletRadius, recipe.Internal, recipe.Name);
 
-                                body = FindFinishedBody(recipe.X, recipe.Z);
+                                body = NamedBody(recipe.Name);
                                 edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
                                 var chamferEdges = LeadingContourEdges(body, edges, recipe.X);
                                 Log.Info($"{recipe.Chamfer}: {recipe.Name}, leading-contour edges={chamferEdges.Count}");
@@ -962,18 +975,50 @@ namespace DiskInsertTool
                         static bool IsExternalCornerEdge(Edge edge, double bodyMinZ)
                         {
                             if (!TryGetXEdge(edge, out var p0, out var p1)) return false;
+                            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
+                            if (adjacent == null || adjacent.Length != 2) return false;
+                            var faces = adjacent.Cast<Face2>().ToArray();
+                            var surfaces = faces.Select(f => (Surface)f.GetSurface()).ToArray();
+                            bool planeAndSweptArc = surfaces.Count(s => s.IsPlane()) == 1 &&
+                                                    surfaces.Count(s => s.IsCylinder()) == 1;
+                            if (!planeAndSweptArc) return false;
+                            int planeIndex = surfaces[0].IsPlane() ? 0 : 1;
+                            var planeNormal = (double[])faces[planeIndex].Normal;
+                            bool parallelToXY = Math.Abs(planeNormal[0]) < 0.0001 &&
+                                                Math.Abs(planeNormal[1]) < 0.0001 &&
+                                                Math.Abs(Math.Abs(planeNormal[2]) - 1.0) < 0.0001;
+                            if (!parallelToXY) return false;
                             double y = p0[1] * 1000;
                             double z = p0[2] * 1000;
                             if (bodyMinZ < -8)
-                                return (Math.Abs(z + 0.2) < 0.05 || Math.Abs(z - 0.1) < 0.05) &&
-                                       (Math.Abs(y - 177.45) < 0.05 || Math.Abs(y - 204.976) < 0.05 ||
-                                        Math.Abs(y - 212.216) < 0.05 || Math.Abs(y - 239.742) < 0.05);
+                                return Math.Abs(z - 0.1) < 0.05 && Math.Abs(y - 177.45) < 0.05 &&
+                                       Math.Abs(Math.Min(p0[0], p1[0]) * 1000 - 374) < 0.05 &&
+                                       Math.Abs(Math.Max(p0[0], p1[0]) * 1000 - 378) < 0.05;
                             return Math.Abs(z + 6.2) < 0.05 &&
                                    (Math.Abs(y - 194.833) < 0.05 || Math.Abs(y - 222.359) < 0.05);
+                        }
+
+                        static double EdgeDistanceMm(Edge first, Edge second)
+                        {
+                            if (!TryGetXEdge(first, out var a0, out var a1) ||
+                                !TryGetXEdge(second, out var b0, out var b1)) return double.PositiveInfinity;
+                            double dy = (a0[1] + a1[1] - b0[1] - b1[1]) * 500.0;
+                            double dz = (a0[2] + a1[2] - b0[2] - b1[2]) * 500.0;
+                            return Math.Sqrt(dy * dy + dz * dz);
                         }
                         static bool IsInternalCornerEdge(Edge edge, double bodyMinZ)
                         {
                             if (!TryGetXEdge(edge, out var p0, out var p1)) return false;
+                            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
+                            if (adjacent == null || adjacent.Length != 2) return false;
+                            var faces = adjacent.Cast<Face2>().ToArray();
+                            var surfaces = faces.Select(f => (Surface)f.GetSurface()).ToArray();
+                            if (surfaces.Count(s => s.IsPlane()) != 1 || surfaces.Count(s => s.IsCylinder()) != 1)
+                                return false;
+                            int planeIndex = surfaces[0].IsPlane() ? 0 : 1;
+                            var normal = (double[])faces[planeIndex].Normal;
+                            if (Math.Abs(normal[0]) > 0.0001 || Math.Abs(normal[1]) > 0.0001 ||
+                                Math.Abs(Math.Abs(normal[2]) - 1.0) > 0.0001) return false;
                             double y = p0[1] * 1000;
                             double z = p0[2] * 1000;
                             // Internal channel corners are the corresponding X-parallel
