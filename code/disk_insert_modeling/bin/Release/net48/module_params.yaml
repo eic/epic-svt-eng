@@ -1,0 +1,14 @@
+# Key parameters for the disk module footprint used by DiskInsertTool.
+# All lengths are in millimeters. These are read at startup and echoed in the
+# log; how they drive the geometry of EC-1016-7741 variants will be added later.
+
+module_length_x: 160      # mm, module extent along X
+module_min_width_y: 33    # mm, narrowest module extent along Y
+module_max_width_y: 36    # mm, widest module extent along Y
+module_offset_x: -19      # mm, module origin offset along X
+module_offset_y: -16      # mm, module origin offset along Y
+
+# Number of in-memory parts created by DiskInsertTool.
+build_count: 288
+# Save every Nth generated part as SLDPRT; always close generated parts afterward.
+save_every_n_builds: 5

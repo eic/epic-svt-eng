@@ -1,0 +1,21 @@
+# Build outputs
+bin/*
+obj/
+
+# Whitelist only the files required to run the Release .NET Framework 4.8 tool.
+!bin/Release/
+bin/Release/*
+!bin/Release/net48/
+bin/Release/net48/*
+!bin/Release/net48/DiskInsertTool.exe
+!bin/Release/net48/DiskInsertTool.exe.config
+!bin/Release/net48/YamlDotNet.dll
+!bin/Release/net48/module_params.yaml
+
+# Runtime diagnostics and generated geometry are not build products.
+bin/Release/net48/logs/
+bin/Release/net48/renders/
+bin/Release/net48/generated_parts/
+
+# SOLIDWORKS lock files (leftover when a document was open or a session crashed)
+~$*

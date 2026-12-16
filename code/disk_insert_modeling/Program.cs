@@ -1,0 +1,293 @@
+// Program.cs
+// ----------
+// Entry point for DiskInsertTool. Connects to the running SOLIDWORKS, finds the
+// EC-1016-7741 part already open in memory, loads module_params.yaml, and runs
+// the requested mode.
+//
+//   DiskInsertTool.exe dump   [--part <title-substring>] [--params <yaml>]
+//       Print the full feature tree with dimensions, equations, bodies and
+//       configurations of the in-memory part. Nothing is modified.
+//
+// Geometry operations act on in-memory documents. Reference parts are opened
+// read-only for each inspection run and closed without saving. Every Nth generated
+// part is saved as SLDPRT; all generated parts are closed after each build.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using SolidWorks.Interop.sldworks;
+using SolidWorks.Interop.swconst;
+
+namespace DiskInsertTool
+{
+    static class Program
+    {
+        const string DefaultPartTitle = "EC-1016-7741";
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            try { return Run(args); }
+            catch (Exception ex)
+            {
+                Log.Error(ex.Message);
+                Log.Info(ex.ToString());
+                return 1;
+            }
+        }
+
+        static int Run(string[] args)
+        {
+            string mode = args.Length > 0 && !args[0].StartsWith("--") ? args[0].ToLowerInvariant() : "dump";
+            string partTitle = Arg(args, "--part") ?? DefaultPartTitle;
+            string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            string yamlPath = Arg(args, "--params") ?? Path.Combine(exeDir, "module_params.yaml");
+
+            Log.SetFolder(Path.Combine(exeDir, "logs"));
+            Log.Info($"DiskInsertTool mode={mode} part='{partTitle}' params='{yamlPath}'");
+
+            var prm = ModuleParams.Load(yamlPath);
+            Log.Info("Module parameters: " + prm);
+
+            var sw = SwSession.Connect();
+            Log.Info($"Connected to SOLIDWORKS {sw.App.RevisionNumber()}");
+
+            // build: recreate the insert geometry from scratch in a NEW unsaved part.
+            if (mode == "build")
+            {
+                            ModelDoc2 newPart = null;
+                            string newPartTitle = null;
+                            try
+                            {
+                                newPart = VariantBuilder.NewPart(sw.App);
+                                newPartTitle = newPart.GetTitle();
+                                int buildNumber = prm.NextBuildCount();
+                                prm.SaveBuildCount(yamlPath);
+                                Log.Info($"New part '{newPartTitle}' created (build {buildNumber}).");
+
+                                var builder = new VariantBuilder(sw.App, newPart);
+                                builder.BuildCore(new InsertGeometry());
+                                                            Log.Info($"Build {buildNumber} complete; closing generated part.");
+                                return 0;
+                            }
+                            finally
+                            {
+                                                            if (newPartTitle != null)
+                                {
+                                                                try { SaveIsometricJpg(newPart, exeDir, prm.BuildCount); }
+                                                                catch (Exception ex) { Log.Error($"Could not save isometric screenshot: {ex.Message}"); }
+                                                                if (prm.BuildCount % prm.SaveEveryNBuilds == 0)
+                                                                {
+                                                                    try { SaveGeneratedPart(newPart, exeDir, prm.BuildCount); }
+                                                                    catch (Exception ex) { Log.Error($"Could not save generated part: {ex.Message}"); }
+                                                                }
+                                    try { sw.App.CloseDoc(newPartTitle); }
+                                                                catch (Exception ex) { Log.Error($"Could not close generated part '{newPartTitle}': {ex.Message}"); }
+                                }
+                            }
+            }
+
+            // --open <path>: open a fresh read-only reference for this inspection run.
+            string openPath = Arg(args, "--open");
+                        if (openPath == null)
+                        {
+                            Log.Error("Inspection modes require --open <reference SLDPRT> so the reference is fresh.");
+                            return 2;
+                        }
+
+                        ModelDoc2 reference = null;
+                        string referenceTitle = null;
+                        try
+            {
+                            Log.Info($"Opening fresh read-only reference: {openPath}");
+                int err = 0, warn = 0;
+                            reference = (ModelDoc2)sw.App.OpenDoc6(openPath, (int)swDocumentTypes_e.swDocPART,
+                    (int)(swOpenDocOptions_e.swOpenDocOptions_ReadOnly | swOpenDocOptions_e.swOpenDocOptions_Silent),
+                    "", ref err, ref warn);
+                            if (reference == null) { Log.Error($"OpenDoc6 failed, err={err} warn={warn}"); return 4; }
+                            referenceTitle = reference.GetTitle();
+                            int activateError = 0;
+                            sw.App.ActivateDoc3(referenceTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref activateError);
+                            Log.Info($"Using fresh reference '{referenceTitle}'.");
+
+                            switch (mode)
+                            {
+                                case "dump":
+                                    Dump(reference);
+                                    return 0;
+                                case "trace":
+                                    Trace(reference);
+                                    return 0;
+                                case "testcut":
+                                    TestCut(reference);
+                                    return 0;
+                                default:
+                                    Log.Error($"Unknown mode '{mode}'.");
+                                    return 3;
+                            }
+                        }
+                        finally
+            {
+                            if (referenceTitle != null)
+                            {
+                                try { sw.App.CloseDoc(referenceTitle); Log.Info("Fresh reference closed without saving."); }
+                                catch (Exception ex) { Log.Error($"Could not close reference '{referenceTitle}': {ex.Message}"); }
+                            }
+            }
+        }
+
+        static void Dump(ModelDoc2 model)
+        {
+            Log.Info("=== Configurations ===");
+            string active = SwSession.ActiveConfigName(model);
+            foreach (var c in SwSession.GetConfigNames(model))
+                Log.Info($"  {c}{(c == active ? "   (active)" : "")}");
+
+            Log.Info("=== Equations / global variables ===");
+            foreach (var e in SwSession.GetEquations(model)) Log.Info("  " + e);
+
+            Log.Info("=== Solid bodies ===");
+            foreach (var b in SwSession.DescribeBodies(model)) Log.Info(b);
+
+            Log.Info("=== Feature tree (name | type | suppressed) with dimensions in mm/deg ===");
+            var skipTypes = new HashSet<string> { "CommentsFolder", "FavoriteFolder", "HistoryFolder", "SelectionSetFolder",
+                "SensorFolder", "DocsFolder", "DetailCabinet", "NotesAreaFtrFolder", "InkMarkupFolder", "SurfaceBodyFolder",
+                "SolidBodyFolder", "EnvFolder", "AmbientLight", "DirectionLight", "EqnFolder", "MaterialFolder" };
+            var seenSketches = new HashSet<string>();
+            foreach (var f in SwSession.TopLevelFeatures(model))
+            {
+                string type = f.GetTypeName2();
+                if (skipTypes.Contains(type)) continue;
+                bool sup = false; try { sup = f.IsSuppressed(); } catch { }
+                Log.Info($"  {f.Name} | {type}{(sup ? " | SUPPRESSED" : "")}");
+                foreach (var line in SwSession.DescribeFeatureData(f)) Log.Info(line);
+                if (type == "ProfileFeature" && seenSketches.Add(f.Name))
+                    foreach (var line in SwSession.DescribeSketch(f)) Log.Info(line);
+                var dd = (DisplayDimension)f.GetFirstDisplayDimension();
+                while (dd != null)
+                {
+                    var dim = (Dimension)dd.GetDimension2(0);
+                    if (dim != null)
+                    {
+                        bool ang = dim.GetType() == (int)swDimensionParamType_e.swDimensionParamTypeDoubleAngular;
+                        double v = ang ? dim.SystemValue * 180 / Math.PI : dim.SystemValue * 1000;
+                        Log.Info($"      {dim.FullName.Split('@')[0]}@{dim.FullName.Split('@')[1]} = {v:0.####}{(ang ? " deg" : " mm")}");
+                    }
+                    dd = (DisplayDimension)f.GetNextDisplayDimension(dd);
+                }
+            }
+
+            Log.Info("=== Features with rebuild errors ===");
+            var bad = SwSession.FeaturesWithErrors(model);
+            if (bad.Count == 0) Log.Info("  none");
+            foreach (var b in bad) Log.Info("  " + b);
+        }
+
+        // Roll back through the reference part one feature at a time and report the
+        // solid bodies after each, so we know the exact intermediate state to reproduce.
+        static void Trace(ModelDoc2 model)
+        {
+            var feats = SwSession.TopLevelFeatures(model)
+                .Where(f => f.GetTypeName2() != "ProfileFeature" && f.GetTypeName2() != "RefPlane" &&
+                            f.GetTypeName2() != "FtrFolder" && f.GetTypeName2() != "OriginProfileFeature" &&
+                            f.GetTypeName2() != "RefAxis")
+                .ToList();
+            var fm = model.FeatureManager;
+            string only = System.Environment.GetEnvironmentVariable("DISK_TRACE_ONLY");
+                        var wanted = (only ?? "").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+            foreach (var f in feats)
+            {
+                            if (wanted.Count > 0 && !wanted.Any(w => string.Equals(w, f.Name, StringComparison.OrdinalIgnoreCase))) continue;
+                bool sup = false; try { sup = f.IsSuppressed(); } catch { }
+                if (sup) continue;
+                if (!fm.EditRollback((int)swMoveRollbackBarTo_e.swMoveRollbackBarToAfterFeature, f.Name))
+                { Log.Info($"  rollback to '{f.Name}' failed"); continue; }
+                Log.Info($"--- after {f.Name} ---");
+                                foreach (var line in SwSession.DescribeFeatureData(f)) Log.Info(line);
+                                                if (System.Environment.GetEnvironmentVariable("DISK_TRACE_FACES") == "1")
+                                                    foreach (var line in SwSession.DescribeBodyFaces(model)) Log.Info(line);
+                foreach (var b in SwSession.DescribeBodies(model)) Log.Info(b);
+            }
+            fm.EditRollback((int)swMoveRollbackBarTo_e.swMoveRollbackBarToEnd, "");
+        }
+
+        static void SaveGeneratedPart(ModelDoc2 model, string exeDir, int buildNumber)
+                {
+                    string folder = Path.Combine(exeDir, "generated_parts");
+                    Directory.CreateDirectory(folder);
+                    string file = Path.Combine(folder,
+                        $"{DateTime.Now:yyyyMMdd_HHmmss}_try{buildNumber}.SLDPRT");
+                    int errors = 0, warnings = 0;
+                    bool saved = model.Extension.SaveAs2(
+                        file,
+                        (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                        (int)swSaveAsOptions_e.swSaveAsOptions_Silent,
+                        null, "", false, ref errors, ref warnings);
+                    if (!saved || !File.Exists(file))
+                        throw new InvalidOperationException($"SLDPRT export failed (errors={errors}, warnings={warnings}).");
+                    Log.Info($"Generated part saved: {file}");
+                }
+
+                static void SaveIsometricJpg(ModelDoc2 model, string exeDir, int buildNumber)
+                {
+                    string folder = Path.Combine(exeDir, "renders");
+                    Directory.CreateDirectory(folder);
+                    string file = Path.Combine(folder,
+                        $"{DateTime.Now:yyyyMMdd_HHmmss}_try{buildNumber}.jpg");
+
+                    model.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+                    model.ViewZoomtofit2();
+                    int errors = 0, warnings = 0;
+                    bool saved = model.Extension.SaveAs2(
+                        file,
+                        (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                        (int)swSaveAsOptions_e.swSaveAsOptions_Silent,
+                        null, "", false, ref errors, ref warnings);
+                    if (!saved || !File.Exists(file))
+                        throw new InvalidOperationException($"JPG export failed (errors={errors}, warnings={warnings}).");
+                    Log.Info($"Isometric screenshot: {file}");
+                }
+
+                static void TestCut(ModelDoc2 model)
+                        {
+                            string rollback = System.Environment.GetEnvironmentVariable("DISK_TESTCUT_AFTER");
+                            if (!string.IsNullOrEmpty(rollback))
+                                model.FeatureManager.EditRollback((int)swMoveRollbackBarTo_e.swMoveRollbackBarToAfterFeature, rollback);
+                            var ext = model.Extension;
+                            model.ClearSelection2(true);
+                            if (!ext.SelectByID2("Front Plane", "PLANE", 0, 0, 0, false, 0, null, 0))
+                                throw new InvalidOperationException("Front Plane selection failed.");
+                            var sm = model.SketchManager;
+                            sm.InsertSketch(true);
+                            sm.AddToDB = true;
+                            sm.CreateCornerRectangle(-0.361, 0, 0, 0.361, 0.5, 0);
+                            sm.AddToDB = false;
+                            sm.InsertSketch(true);
+                            model.ClearSelection2(true);
+                            var sketches = SwSession.TopLevelFeatures(model).Where(f => f.GetTypeName2() == "ProfileFeature").ToList();
+                            var sk = sketches.Last();
+                            Log.Info($"Test sketch: {sk.Name}; config={model.ConfigurationManager.ActiveConfiguration.Name}; bodies={((object[])((PartDoc)model).GetBodies2((int)swBodyType_e.swSolidBody, false)).Length}");
+                            model.ClearSelection2(true);
+                            if (!sk.Select2(false, 0))
+                                throw new InvalidOperationException("Sketch selection failed.");
+                            var f = model.FeatureManager.FeatureCut4(
+                                false, false, false,
+                                (int)swEndConditions_e.swEndCondThroughAllBoth, (int)swEndConditions_e.swEndCondThroughAll,
+                                0, 0, false, false, false, false, 0, 0,
+                                false, false, false, false,
+                                false, false, true, false, false, false,
+                                (int)swStartConditions_e.swStartSketchPlane, 0, false, false);
+                            Log.Info("Test cut returned: " + (f == null ? "null" : f.Name));
+                            model.ClearSelection2(true);
+                        }
+
+                        static string Arg(string[] args, string name)
+        {
+            for (int i = 0; i < args.Length - 1; i++)
+                if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
+            return null;
+        }
+    }
+}
