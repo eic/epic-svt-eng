@@ -111,9 +111,6 @@ namespace DiskInsertTool
                 [YamlMember(Alias = "build_count")]
                 public int BuildCount { get; set; }
 
-                [YamlMember(Alias = "save_every_n_builds")]
-                                public int SaveEveryNBuilds { get; set; } = 5;
-
         public static ModuleParams Load(string path)
         {
             if (!File.Exists(path))
@@ -202,8 +199,6 @@ namespace DiskInsertTool
                 throw new InvalidDataException("inlet_clearance_hole_diameter must not be smaller than inlet_boss_outer_diameter.");
             if (missing.Count > 0)
                 throw new InvalidDataException("Missing or non-positive YAML values: " + string.Join(", ", missing));
-            if (SaveEveryNBuilds <= 0)
-                throw new InvalidDataException("save_every_n_builds must be a positive integer.");
         }
 
         public override string ToString() =>

@@ -33,7 +33,6 @@ inlet_hole_diameters_by_position:
 # Debugging and development controls (not module geometry).
 # ---------------------------------------------------------------------------
 build_count: 417
-save_every_n_builds: 5
 
 # Option instead of building actual finishing fillets and chamfers on the channels
 # to instead have the program just make 3D sketches illustrating the selections that
