@@ -666,6 +666,9 @@ namespace DiskInsertTool
                                         ProcessChannelFilletEdges(prm);
                                         ProcessGlueJointChamferEdges(prm);
                                         Check("after finishing features");
+
+                                        CreateSingleBodyExportConfigurations();
+                                        Check("after single-body export configurations");
         }
 
         // ------------------------------------------------------------------
@@ -1185,7 +1188,77 @@ namespace DiskInsertTool
                     }
                 }
 
-                void ApplyJoinedBodyAppearances(InsertGeometry g)
+                void CreateSingleBodyExportConfigurations()
+        {
+            string[] names = { "BOT-L", "BOT-R", "TOP-L", "TOP-R" };
+                    string[] allConfigs = new[] { "Default" }.Concat(names).ToArray();
+            var keepFeatures = new Dictionary<string, Feature>();
+
+                    // Create every derived configuration before creating any Keep feature.
+            foreach (var name in names)
+            {
+                        var config = SwSession.AddDerivedConfig(_doc, name, "Default",
+                            $"Keep only the {name} solid body for export.");
+                        if (config == null) throw new InvalidOperationException($"Could not create derived configuration {name}.");
+                    }
+
+                    foreach (var name in names)
+                    {
+                        if (!SwSession.ShowConfig(_doc, name))
+                            throw new InvalidOperationException($"Could not activate derived configuration {name}.");
+
+                _doc.ClearSelection2(true);
+                        NamedBody(name).Select2(true, SelData(0));
+                var keep = _fm.InsertDeleteBody2(true);
+                _doc.ClearSelection2(true);
+                if (keep == null) throw new InvalidOperationException($"Could not create Keep {name} feature.");
+                Rename(keep, $"Keep {name}");
+                keepFeatures[name] = keep;
+
+                        // Suppress in Default and the other three configurations, then
+                        // explicitly unsuppress in this feature's own configuration.
+                        var otherConfigs = allConfigs.Where(c => c != name).ToArray();
+                keep.SetSuppression2((int)swFeatureSuppressionAction_e.swSuppressFeature,
+                            (int)swInConfigurationOpts_e.swAllConfiguration, otherConfigs);
+                        keep.SetSuppression2((int)swFeatureSuppressionAction_e.swUnSuppressFeature,
+                            (int)swInConfigurationOpts_e.swThisConfiguration, new[] { name });
+            }
+
+            if (!SwSession.ShowConfig(_doc, "Default"))
+                throw new InvalidOperationException("Could not restore Default configuration.");
+            _doc.EditRebuild3();
+
+            // Verify the actual per-configuration suppression states.
+            foreach (var name in names)
+            {
+                if (!SwSession.ShowConfig(_doc, name))
+                    throw new InvalidOperationException($"Could not activate {name} for Keep-feature verification.");
+                var states = names.ToDictionary(expected => expected, expected =>
+                {
+                    var feature = SwSession.TopLevelFeatures(_doc)
+                        .FirstOrDefault(f => f.Name == $"Keep {expected}");
+                    if (feature == null)
+                        throw new InvalidOperationException($"Keep {expected} was not found while verifying {name}.");
+                    return feature.IsSuppressed();
+                });
+                foreach (var expected in names)
+                {
+                    bool shouldBeSuppressed = expected != name;
+                    if (states[expected] != shouldBeSuppressed)
+                        throw new InvalidOperationException(
+                            $"Keep {expected} has wrong suppression in {name}: suppressed={states[expected]}, expected={shouldBeSuppressed}.");
+                }
+                int bodyCount = ((object[])((PartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false)).Length;
+                Log.Info($"{name}: Keep {name} unsuppressed; other Keep features suppressed; solid bodies={bodyCount}.");
+            }
+
+            if (!SwSession.ShowConfig(_doc, "Default"))
+                throw new InvalidOperationException("Could not restore Default after verification.");
+            _doc.EditRebuild3();
+            Log.Info("Created derived single-body configurations: BOT-L, BOT-R, TOP-L, TOP-R; Default restored.");
+        }
+
+        void ApplyJoinedBodyAppearances(InsertGeometry g)
                 {
                     foreach (var name in new[] { "TOP-R", "TOP-L", "BOT-R", "BOT-L" })
                     {
