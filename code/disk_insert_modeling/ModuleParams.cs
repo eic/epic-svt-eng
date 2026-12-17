@@ -54,10 +54,18 @@ namespace DiskInsertTool
         [YamlMember(Alias = "inlet_hole_diameters_by_position")]
         public Dictionary<int, double> InletHoleDiametersByPosition { get; set; } = new Dictionary<int, double>();
 
-        // Optional prototype-only additions for channel-feature fillet edges,
+        [YamlMember(Alias = "should_only_visualize_finishing_fillets")]
+        public bool ShouldOnlyVisualizeFinishingFillets { get; set; } = true;
+
+        [YamlMember(Alias = "should_use_preexisting_test_file_for_finishing_fillets_selection")]
+        public bool ShouldUsePreexistingTestFileForFinishingFilletsSelection { get; set; } = true;
+
+        [YamlMember(Alias = "ready_to_test_fillets_path")]
+        public string ReadyToTestFilletsPath { get; set; } = "partial_disk_proto_manually_built_examples/ready-to-test-fillets.SLDPRT";
+
+        // Optional prototype-only additions for channel-feature finishing fillets,
         // applied after normal Steps 0-5 select the X-parallel channel edges
-        // for external and internal fillets. Disabled by default so existing
-        // behavior is unchanged.
+        // for external_finishing_fillet and internal_finishing_fillet.
         [YamlMember(Alias = "proto_edges_mode")]
         public bool ProtoEdgesMode { get; set; } = false;
 
@@ -180,8 +188,8 @@ namespace DiskInsertTool
                 throw new InvalidDataException("inlet_clearance_hole_diameter must not be smaller than inlet_boss_outer_diameter.");
             if (missing.Count > 0)
                 throw new InvalidDataException("Missing or non-positive YAML values: " + string.Join(", ", missing));
-                        if (SaveEveryNBuilds <= 0)
-                                                    throw new InvalidDataException("save_every_n_builds must be a positive integer.");
+            if (SaveEveryNBuilds <= 0)
+                throw new InvalidDataException("save_every_n_builds must be a positive integer.");
         }
 
         public override string ToString() =>

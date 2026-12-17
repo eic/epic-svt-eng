@@ -79,6 +79,8 @@ namespace DiskInsertTool
                                     InletClearanceHoleDiameter = prm.InletClearanceHoleDiameter,
                                     InletHoleDiameterAt = prm.InletHoleDiameterAt
                                 });
+                                if (!prm.ShouldUsePreexistingTestFileForFinishingFilletsSelection)
+                                    builder.ProcessChannelFilletEdges(prm);
                                                             Log.Info($"Build {buildNumber} complete; closing generated part.");
                                 return 0;
                             }
@@ -110,14 +112,21 @@ namespace DiskInsertTool
                             return 0;
                         }
 
-            // highlight: operate on the doc already open in SOLIDWORKS and select
-            // the external-fillet candidate edges so the user can see them in the UI.
+            // highlight: run the YAML-controlled channel finishing-fillet mode
+            // on the active document (ready-to-test-fillets or a full build).
             if (mode == "highlight")
             {
                 var active = (ModelDoc2)sw.App.ActiveDoc;
                 if (active == null) { Log.Error("No active document in SOLIDWORKS."); return 2; }
-                Log.Info($"Highlighting external fillet candidates on '{active.GetTitle()}'.");
-                new VariantBuilder(sw.App, active).HighlightExternalCandidates(prm);
+                if (prm.ShouldUsePreexistingTestFileForFinishingFilletsSelection &&
+                    !active.GetTitle().Equals("ready-to-test-fillets.SLDPRT", StringComparison.OrdinalIgnoreCase))
+                {
+                    Log.Error($"YAML selects ready-to-test-fillets, but active document is '{active.GetTitle()}'.");
+                    return 2;
+                }
+                Log.Info($"Channel finishing visualizeOnly={prm.ShouldOnlyVisualizeFinishingFillets}, " +
+                         $"usePreexistingTestFile={prm.ShouldUsePreexistingTestFileForFinishingFilletsSelection}, document='{active.GetTitle()}'.");
+                new VariantBuilder(sw.App, active).ProcessChannelFilletEdges(prm);
                 return 0;
             }
 

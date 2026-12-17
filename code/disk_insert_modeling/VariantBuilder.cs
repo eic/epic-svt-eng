@@ -107,14 +107,14 @@ namespace DiskInsertTool
             _ext = _doc.Extension;
         }
 
-        // highlight mode: visualize Steps 0-5, which specifically determine
-        // which X-parallel edges of the channel features receive external and
-        // internal fillets. Each hidden 3D sketch contains the channel-edge
-        // candidates surviving that stage, not a general classification of all
-        // edges for other modeling operations.
-        public void HighlightExternalCandidates(ModuleParams prm)
+        // Steps 0-5 specifically determine which X-parallel channel-feature
+        // edges receive external_finishing_fillet and internal_finishing_fillet.
+        // Visualization mode creates hidden diagnostic sketches; make-fillets
+        // mode uses the same selections to create the actual finishing features.
+        public void ProcessChannelFilletEdges(ModuleParams prm)
         {
-            RemoveDiagnosticSketches();
+            bool visualize = prm.ShouldOnlyVisualizeFinishingFillets;
+            if (visualize) RemoveDiagnosticSketches();
             string[] bodyNames = new[] { "TOP-R", "BOT-R", "BOT-L", "TOP-L" };
             foreach (var name in bodyNames)
             {
@@ -140,16 +140,25 @@ namespace DiskInsertTool
                              $"({p1[0] * 1000:0.###},{p1[1] * 1000:0.###},{p1[2] * 1000:0.###}) {DescribeClassification(e)}");
                 }
                 var step4 = step3.Where(e => classifications[e] != 0).ToList();
-                var external = step4.Where(e => classifications[e] == 2).ToList();
-                var internalE = step4.Where(e => classifications[e] == 3).ToList();
+                var externalFinishingFillet = step4.Where(e => classifications[e] == 2).ToList();
+                var internalFinishingFillet = step4.Where(e => classifications[e] == 3).ToList();
 
-                // Prototype-only add-on for channel-feature fillet edges: run
-                // after normal Steps 0-5 and only add X-parallel channel edges
-                // to the internal-fillet set; never remove or reclassify the
-                // normal external/internal fillet selections.
-                var protoAdded = AddProtoInternalEdges(name, step1, internalE, prm);
+                // Prototype-only add-on for channel-feature finishing fillets:
+                // run after normal Steps 0-5 and only add X-parallel channel
+                // edges to internal_finishing_fillet; never remove or
+                // reclassify the normal finishing-fillet selections.
+                var protoAdded = AddProtoInternalEdges(name, step1, internalFinishingFillet, prm);
                 if (protoAdded.Count > 0)
-                    Log.Info($"{name}: proto_edges_mode added {protoAdded.Count} internal edges.");
+                    Log.Info($"{name}: proto_edges_mode added {protoAdded.Count} internal_finishing_fillet edges.");
+
+                if (!visualize)
+                {
+                    CreateFillet(externalFinishingFillet, prm.ExternalFilletRadius,
+                        $"external_finishing_fillet_{name}", name);
+                    CreateFillet(internalFinishingFillet, prm.InternalFilletRadius,
+                        $"internal_finishing_fillet_{name}", name);
+                    continue;
+                }
 
                 // Capture every coordinate before the first sketch operation.
                 var snapshots = new Dictionary<string, List<(double[] p0, double[] p1)>>();
@@ -158,11 +167,12 @@ namespace DiskInsertTool
                 snapshots[$"step2_planeCylinder_{name}"] = SnapshotEdges(step2);
                 snapshots[$"step3_innerEndpoint_{name}"] = SnapshotEdges(step3);
                 snapshots[$"step4_acuteCorner_{name}"] = SnapshotEdges(step4);
-                snapshots[$"step5_external_{name}"] = SnapshotEdges(external);
-                snapshots[$"step5_internal_{name}"] = SnapshotEdges(internalE);
+                snapshots[$"step5_external_finishing_fillet_{name}"] = SnapshotEdges(externalFinishingFillet);
+                snapshots[$"step5_internal_finishing_fillet_{name}"] = SnapshotEdges(internalFinishingFillet);
 
                 Log.Info($"{name}: step0={step0.Count} step1={step1.Count} step2={step2.Count} " +
-                         $"step3={step3.Count} step4={step4.Count} external={external.Count} internal={internalE.Count}");
+                         $"step3={step3.Count} step4={step4.Count} external_finishing_fillet={externalFinishingFillet.Count} " +
+                         $"internal_finishing_fillet={internalFinishingFillet.Count}");
 
                 foreach (var snapshot in snapshots)
                     DrawEdgeSet(snapshot.Key, snapshot.Value);
