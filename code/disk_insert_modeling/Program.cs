@@ -112,20 +112,45 @@ namespace DiskInsertTool
                             return 0;
                         }
 
-            // highlight: run the YAML-controlled channel finishing-fillet mode
-            // on the active document (ready-to-test-fillets or a full build).
+            // highlight: run the YAML-controlled channel finishing-fillet mode.
+            // Open the prepared test document automatically when requested.
             if (mode == "highlight")
             {
                 var active = (ModelDoc2)sw.App.ActiveDoc;
-                if (active == null) { Log.Error("No active document in SOLIDWORKS."); return 2; }
                 if (prm.ShouldUsePreexistingTestFileForFinishingFilletsSelection &&
-                    !active.GetTitle().Equals("ready-to-test-fillets.SLDPRT", StringComparison.OrdinalIgnoreCase))
+                    (active == null || !active.GetTitle().Equals("ready-to-test-fillets.SLDPRT", StringComparison.OrdinalIgnoreCase)))
                 {
-                    Log.Error($"YAML selects ready-to-test-fillets, but active document is '{active.GetTitle()}'.");
-                    return 2;
+                    string testPath = prm.ReadyToTestFilletsPath;
+                    if (!Path.IsPathRooted(testPath))
+                    {
+                        string projectDirectory = Path.GetFullPath(Path.Combine(exeDir, "..", "..", ".."));
+                        testPath = Path.Combine(projectDirectory, testPath.Replace('/', Path.DirectorySeparatorChar));
+                    }
+                    testPath = Path.GetFullPath(testPath);
+                    if (!File.Exists(testPath))
+                    {
+                        Log.Error($"Prepared finishing test file not found: {testPath}");
+                        return 2;
+                    }
+                    Log.Info($"Opening prepared finishing test file: {testPath}");
+                    int openError = 0, openWarning = 0;
+                    active = (ModelDoc2)sw.App.OpenDoc6(testPath, (int)swDocumentTypes_e.swDocPART,
+                        (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref openError, ref openWarning);
+                    if (active == null)
+                    {
+                        Log.Error($"Could not open prepared finishing test file; err={openError} warn={openWarning}");
+                        return 2;
+                    }
+                    int activateError = 0;
+                    sw.App.ActivateDoc3(active.GetTitle(), false,
+                        (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref activateError);
                 }
+                if (active == null) { Log.Error("No active document in SOLIDWORKS."); return 2; }
                 Log.Info($"Channel finishing visualizeOnly={prm.ShouldOnlyVisualizeFinishingFillets}, " +
                          $"usePreexistingTestFile={prm.ShouldUsePreexistingTestFileForFinishingFilletsSelection}, document='{active.GetTitle()}'.");
+                var rebuildErrors = SwSession.FeaturesWithErrors(active);
+                Log.Info($"Pre-finishing rebuild errors: {(rebuildErrors.Count == 0 ? "none" : string.Join("; ", rebuildErrors))}");
+                active.EditRebuild3();
                 new VariantBuilder(sw.App, active).ProcessChannelFilletEdges(prm);
                 return 0;
             }

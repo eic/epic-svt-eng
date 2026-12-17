@@ -423,7 +423,8 @@ namespace DiskInsertTool
                     case SimpleFilletFeatureData2 fi:
                         fi.AccessSelections(null, null);
                         lines.Add($"    fillet: r={fi.DefaultRadius * 1000:0.###} edges={fi.GetEdgeCount()} type={fi.Type} " +
-                                  $"multiple={fi.IsMultipleRadius} omit={fi.OmitAttachedEdges} asymmetric={fi.AsymmetricFillet}");
+                                  $"multiple={fi.IsMultipleRadius} omit={fi.OmitAttachedEdges} asymmetric={fi.AsymmetricFillet} " +
+                                  $"overflow={fi.OverflowType} propagate={fi.PropagateToTangentFaces} roundCorners={fi.RoundCorners}");
                         try
                         {
                             for (int i = 0; i < fi.GetEdgeCount(); i++)

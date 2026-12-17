@@ -133,12 +133,6 @@ namespace DiskInsertTool
                 var step2 = step1.Where(HasPlaneAndCylinder).ToList();
                 var step3 = ApplyInnerEndpointRule(step2);
                 var classifications = step3.ToDictionary(e => e, e => ClassifyCornerEdge(e));
-                foreach (var e in step3)
-                {
-                    if (!TryGetXEdge(e, out var p0, out var p1)) continue;
-                    Log.Info($"  CLASS {classifications[e]} ({p0[0] * 1000:0.###},{p0[1] * 1000:0.###},{p0[2] * 1000:0.###}) -> " +
-                             $"({p1[0] * 1000:0.###},{p1[1] * 1000:0.###},{p1[2] * 1000:0.###}) {DescribeClassification(e)}");
-                }
                 var step4 = step3.Where(e => classifications[e] != 0).ToList();
                 var externalFinishingFillet = step4.Where(e => classifications[e] == 2).ToList();
                 var internalFinishingFillet = step4.Where(e => classifications[e] == 3).ToList();
@@ -1339,65 +1333,34 @@ namespace DiskInsertTool
                                     Log.Info($"{name} edge: ({p0[0] * 1000:0.###},{p0[1] * 1000:0.###},{p0[2] * 1000:0.###}) -> " +
                                              $"({p1[0] * 1000:0.###},{p1[1] * 1000:0.###},{p1[2] * 1000:0.###})");
                             }
+                            // Steps 0-5 are authoritative. Never probe, retest, or
+                            // substitute edges after the validated selection is made.
                             var fillet = TryFillet(edges, radius);
                             if (fillet == null)
-                            {
-                                // Generated topology can contain extra candidate edges
-                                // (tangent-conflicting segments) that abort the whole
-                                // feature. Trial-fillet each edge alone, delete each
-                                // trial, and keep only viable edges for the final feature.
-                                Log.Info($"{name}: combined fillet failed; probing {edges.Count} edges individually.");
-                                // Snapshot coordinates first: each trial fillet rebuilds
-                                // the body and disconnects all cached Edge pointers.
-                                var candidates = new List<(double xmin, double xmax, double y, double z)>();
-                                foreach (var edge in edges)
-                                {
-                                    if (TryGetXEdge(edge, out var c0, out var c1))
-                                        candidates.Add((Math.Min(c0[0], c1[0]) * 1000, Math.Max(c0[0], c1[0]) * 1000,
-                                                        c0[1] * 1000, c0[2] * 1000));
-                                }
-                                var viable = new List<(double xmin, double xmax, double y, double z)>();
-                                foreach (var cand in candidates)
-                                {
-                                    // Re-fetch a fresh edge pointer for this coordinate set.
-                                    var probeList = ((object[])NamedBody(bodyName).GetEdges()).Cast<Edge>().ToList();
-                                    Edge target = null;
-                                    foreach (var e in probeList)
-                                    {
-                                        if (MatchesXCoord(e, cand))
-                                        { target = e; break; }
-                                    }
-                                    if (target == null) continue;
-                                    var trial = TryFillet(new List<Edge> { target }, radius);
-                                    if (trial == null) continue;
-                                    viable.Add(cand);
-                                    Log.Info($"{name}: edge viable (y={cand.y:0.###}, z={cand.z:0.###}).");
-                                    _doc.ClearSelection2(true);
-                                    ((Entity)trial).Select4(false, SelData(0));
-                                    if (!_doc.DeleteSelection(false)) Log.Info($"{name}: could not delete probe fillet.");
-                                    _doc.EditRebuild3();
-                                }
-                                if (viable.Count == 0) throw new InvalidOperationException($"Fillet {name} failed for {bodyName}.");
-                                // Re-fetch edges fresh and match by full extent coords.
-                                var fresh = ((object[])NamedBody(bodyName).GetEdges()).Cast<Edge>().ToList();
-                                var final = fresh.Where(e => viable.Any(v => MatchesXCoord(e, v))).ToList();
-                                Log.Info($"{name}: rebuilding fillet with {final.Count}/{edges.Count} viable edges.");
-                                fillet = TryFillet(final, radius);
-                                if (fillet == null) throw new InvalidOperationException($"Fillet {name} failed for {bodyName} (viable set).");
-                            }
+                                throw new InvalidOperationException($"Fillet {name} failed for {bodyName} using the Steps 0-5 selection.");
                             _doc.ClearSelection2(true);
                             Rename(fillet, name);
                         }
 
                         Feature TryFillet(List<Edge> edges, double radius)
                         {
-                            _doc.ClearSelection2(true);
-                            foreach (var edge in edges) ((Entity)edge).Select4(true, SelData(0));
-                            double[] radii = { radius * MM };
-                            double[] setbacks = { 0.0 };
-                            double[] pointRadii = { radius * MM };
-                            var fillet = _fm.IFeatureFillet(0, radius * MM, 0, 0, 1,
-                                ref radii[0], 0, ref setbacks[0], 0, ref pointRadii[0]);
+                            // Create a simple constant-radius fillet from an explicit
+                            // feature-data edge array. This avoids the legacy scalar
+                            // IFeatureFillet calling convention and makes the edge set
+                            // passed to SOLIDWORKS unambiguous.
+                            var data = (SimpleFilletFeatureData2)_fm.CreateDefinition(
+                                (int)swFeatureNameID_e.swFmFillet);
+                            if (data == null) throw new InvalidOperationException("Could not create fillet feature data.");
+                            data.DefaultRadius = radius * MM;
+                            data.IsMultipleRadius = false;
+                            data.OverflowType = (int)swFilletOverFlowType_e.swFilletOverFlowType_Default;
+                            data.PropagateToTangentFaces = true;
+                            data.RoundCorners = false;
+                            data.OmitAttachedEdges = false;
+                            data.AsymmetricFillet = false;
+                            data.Edges = edges.ToArray();
+                            Log.Info($"Fillet feature data: explicitEdges={edges.Count}, radius={radius:0.###} mm, overflow=Default, propagate=True.");
+                            var fillet = _fm.CreateFeature(data);
                             _doc.ClearSelection2(true);
                             return fillet;
                         }

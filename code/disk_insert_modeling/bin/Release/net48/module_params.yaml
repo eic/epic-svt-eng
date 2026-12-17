@@ -34,7 +34,7 @@ save_every_n_builds: 5
 # Selection controls of X-parallel channel edges for external_finishing_fillet
 # and internal_finishing_fillet. true = create only hidden 3D diagnostic sketches;
 # false = create the actual finishing fillets without diagnostic sketches.
-should_only_visualize_finishing_fillets: true
+should_only_visualize_finishing_fillets: false
 # Whether finishing-fillet selection uses the prepared test document:
 #   true  = use the already-open ready-to-test-fillets.SLDPRT test document;
 #           do not construct a new part first.
