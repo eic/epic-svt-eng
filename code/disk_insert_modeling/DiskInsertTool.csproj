@@ -27,14 +27,4 @@ Modify the HintPaths if your SOLIDWORKS installation folder is different. -->
   <ItemGroup>
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
   </ItemGroup>
-  <ItemGroup>
-    <!-- The runtime YAML is created by EnsureRuntimeParams below and is never
-             overwritten, so build_count persists across builds. -->
-        <None Include="module_params.yaml" CopyToOutputDirectory="Never" />
-  </ItemGroup>
-<Target Name="EnsureRuntimeParams" AfterTargets="Build">
-    <Copy SourceFiles="module_params.yaml"
-          DestinationFiles="$(OutDir)module_params.yaml"
-          Condition="!Exists('$(OutDir)module_params.yaml')" />
-  </Target>
 </Project>

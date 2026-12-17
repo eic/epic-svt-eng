@@ -32,13 +32,24 @@ inlet_hole_diameters_by_position:
 # ---------------------------------------------------------------------------
 # Debugging and development controls (not module geometry).
 # ---------------------------------------------------------------------------
-build_count: 417
+build_count: 418
+
+# Behavior after building the geometry:
+#   save_close: save the CAD file, then close it
+#   discard:    close the CAD file without saving it
+#   save_open:  save the CAD file and leave it open
+#   keep_open_nosave: leave the CAD file open without saving it
+cad_file_handling_after_build: save_open
+
+# Whether to save an isometric screenshot after each geometry build, independently of
+# how the CAD file is handled.
+save_screenshot_after_build: true
 
 # Option instead of building actual finishing fillets and chamfers on the channels
 # to instead have the program just make 3D sketches illustrating the selections that
 # would be used for the actual features.
 should_only_visualize_finishing_fillets: false
-should_only_visualize_glue_joint_chamfers: true
+should_only_visualize_glue_joint_chamfers: false
 
 # Partially pre-built solidworks part files for testing finishing fillet and chamfer construction
 # The booleans below control whether to use these or not.

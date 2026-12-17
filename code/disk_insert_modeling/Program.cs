@@ -1,16 +1,11 @@
 // Program.cs
 // ----------
-// Entry point for DiskInsertTool. Connects to the running SOLIDWORKS, finds the
-// EC-1016-7741 part already open in memory, loads module_params.yaml, and runs
-// the requested mode.
-//
-//   DiskInsertTool.exe dump   [--part <title-substring>] [--params <yaml>]
-//       Print the full feature tree with dimensions, equations, bodies and
-//       configurations of the in-memory part. Nothing is modified.
+// Entry point for DiskInsertTool. Connects to the running SOLIDWORKS session,
+// loads module_params.yaml, and runs the requested mode.
 //
 // Geometry operations act on in-memory documents. Reference parts are opened
-// read-only for each inspection run and closed without saving. Every Nth generated
-// part is saved as SLDPRT; all generated parts are closed after each build.
+// read-only for each inspection run and closed without saving. YAML settings
+// control CAD-file handling and screenshot export after each build.
 
 using System;
 using System.Collections.Generic;
@@ -24,8 +19,6 @@ namespace DiskInsertTool
 {
     static class Program
     {
-        const string DefaultPartTitle = "EC-1016-7741";
-
         [STAThread]
         static int Main(string[] args)
         {
@@ -41,12 +34,12 @@ namespace DiskInsertTool
         static int Run(string[] args)
         {
             string mode = args.Length > 0 && !args[0].StartsWith("--") ? args[0].ToLowerInvariant() : "dump";
-            string partTitle = Arg(args, "--part") ?? DefaultPartTitle;
             string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-            string yamlPath = Arg(args, "--params") ?? Path.Combine(exeDir, "module_params.yaml");
+            string projectDirectory = Path.GetFullPath(Path.Combine(exeDir, "..", "..", ".."));
+            string yamlPath = Arg(args, "--params") ?? Path.Combine(projectDirectory, "module_params.yaml");
 
             Log.SetFolder(Path.Combine(exeDir, "logs"));
-            Log.Info($"DiskInsertTool mode={mode} part='{partTitle}' params='{yamlPath}'");
+            Log.Info($"DiskInsertTool mode={mode} params='{yamlPath}'");
 
             var prm = ModuleParams.Load(yamlPath);
             Log.Info("Module parameters: " + prm);
@@ -83,27 +76,47 @@ namespace DiskInsertTool
                                 }, prm);
                                 // BuildCore applies the validated finishing and
                                 // glue-joint pipelines exactly once.
-                                                            Log.Info($"Build {buildNumber} complete; closing generated part.");
+                                Log.Info($"Build {buildNumber} complete; cad_file_handling_after_build={prm.CadFileHandlingAfterBuild}, " +
+                                         $"save_screenshot_after_build={prm.SaveScreenshotAfterBuild}.");
                                 return 0;
                             }
                             finally
                             {
-                                                            if (newPartTitle != null)
+                                if (newPartTitle != null)
                                 {
-                                                                try { SaveIsometricJpg(newPart, exeDir, prm.BuildCount); }
-                                                                catch (Exception ex) { Log.Error($"Could not save isometric screenshot: {ex.Message}"); }
-                                                                try { SaveGeneratedPart(newPart, exeDir, prm.BuildCount); }
-                                                                catch (Exception ex) { Log.Error($"Could not save generated part: {ex.Message}"); }
-                                    try
-                                                                                                    {
-                                                                                                        // SaveAs2 can rename the in-memory document to the exported
-                                                                                                        // SLDPRT filename. Close the current title, not just PartN.
-                                                                                                        string currentTitle = newPart.GetTitle();
-                                                                                                        sw.App.CloseDoc(currentTitle);
-                                                                                                        if (!string.Equals(currentTitle, newPartTitle, StringComparison.OrdinalIgnoreCase))
-                                                                                                            Log.Info($"Closed generated part '{currentTitle}' (created as '{newPartTitle}').");
-                                                                                                    }
-                                                                catch (Exception ex) { Log.Error($"Could not close generated part '{newPartTitle}': {ex.Message}"); }
+                                    if (prm.SaveScreenshotAfterBuild)
+                                    {
+                                        try { SaveIsometricJpg(newPart, exeDir, prm.BuildCount); }
+                                        catch (Exception ex) { Log.Error($"Could not save isometric screenshot: {ex.Message}"); }
+                                    }
+
+                                    bool shouldSave = prm.CadFileHandlingAfterBuild == "save_close" ||
+                                                      prm.CadFileHandlingAfterBuild == "save_open";
+                                    if (shouldSave)
+                                    {
+                                        try { SaveGeneratedPart(newPart, exeDir, prm.BuildCount); }
+                                        catch (Exception ex) { Log.Error($"Could not save generated part: {ex.Message}"); }
+                                    }
+
+                                    bool shouldClose = prm.CadFileHandlingAfterBuild == "save_close" ||
+                                                       prm.CadFileHandlingAfterBuild == "discard";
+                                    if (shouldClose)
+                                    {
+                                        try
+                                        {
+                                            // SaveAs2 can rename the in-memory document to the exported
+                                            // SLDPRT filename. Close the current title, not just PartN.
+                                            string currentTitle = newPart.GetTitle();
+                                            sw.App.CloseDoc(currentTitle);
+                                            Log.Info(prm.CadFileHandlingAfterBuild == "discard"
+                                                ? $"Closed generated part '{currentTitle}' without saving."
+                                                : $"Closed generated part '{currentTitle}' after saving.");
+                                        }
+                                        catch (Exception ex) { Log.Error($"Could not close generated part '{newPartTitle}': {ex.Message}"); }
+                                    }
+                                    else Log.Info(shouldSave
+                                        ? $"Generated part '{newPart.GetTitle()}' saved and left open."
+                                        : $"Generated part '{newPart.GetTitle()}' left open without saving.");
                                 }
                             }
             }
@@ -119,7 +132,6 @@ namespace DiskInsertTool
                 string testPath = prm.ReadyToTestChamfersPath;
                 if (!Path.IsPathRooted(testPath))
                 {
-                    string projectDirectory = Path.GetFullPath(Path.Combine(exeDir, "..", "..", ".."));
                     testPath = Path.Combine(projectDirectory, testPath.Replace('/', Path.DirectorySeparatorChar));
                 }
                 testPath = Path.GetFullPath(testPath);
@@ -152,7 +164,6 @@ namespace DiskInsertTool
                     string testPath = prm.ReadyToTestFilletsPath;
                     if (!Path.IsPathRooted(testPath))
                     {
-                        string projectDirectory = Path.GetFullPath(Path.Combine(exeDir, "..", "..", ".."));
                         testPath = Path.Combine(projectDirectory, testPath.Replace('/', Path.DirectorySeparatorChar));
                     }
                     testPath = Path.GetFullPath(testPath);

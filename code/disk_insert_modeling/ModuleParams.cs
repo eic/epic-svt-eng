@@ -111,6 +111,12 @@ namespace DiskInsertTool
                 [YamlMember(Alias = "build_count")]
                 public int BuildCount { get; set; }
 
+        [YamlMember(Alias = "cad_file_handling_after_build")]
+        public string CadFileHandlingAfterBuild { get; set; } = "save_close";
+
+        [YamlMember(Alias = "save_screenshot_after_build")]
+        public bool SaveScreenshotAfterBuild { get; set; } = true;
+
         public static ModuleParams Load(string path)
         {
             if (!File.Exists(path))
@@ -148,28 +154,9 @@ namespace DiskInsertTool
                     {
                         if (lines.Count > 0 && lines[lines.Count - 1].Trim().Length > 0) lines.Add("");
                         lines.Add("# Number of in-memory parts created by DiskInsertTool.");
-                        lines.Add("# Every Nth build is saved as SLDPRT; generated parts are always closed.");
                         lines.Add(entry);
                     }
                     File.WriteAllLines(path, lines);
-
-                                        // Keep the source YAML and the runtime YAML in lockstep. The
-                                        // source file is the canonical counter; the runtime copy is used
-                                        // by the executable and is updated at the same time.
-                                        string runtimeDirectory = Path.GetDirectoryName(Path.GetFullPath(path));
-                                                            string projectDirectory = Path.GetFullPath(Path.Combine(runtimeDirectory, "..", "..", ".."));
-                                                            string sourcePath = Path.Combine(projectDirectory, "module_params.yaml");
-                                        if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)
-                                            && File.Exists(sourcePath))
-                                        {
-                                            var sourceLines = File.ReadAllLines(sourcePath).ToList();
-                                            int sourceIndex = sourceLines.FindIndex(line =>
-                                                !line.TrimStart().StartsWith("#") &&
-                                                line.TrimStart().StartsWith("build_count:", StringComparison.OrdinalIgnoreCase));
-                                            if (sourceIndex >= 0) sourceLines[sourceIndex] = entry;
-                                            else sourceLines.Add(entry);
-                                            File.WriteAllLines(sourcePath, sourceLines);
-                                        }
                 }
 
                 void Validate()
@@ -182,8 +169,9 @@ namespace DiskInsertTool
                 throw new InvalidDataException("Missing or non-positive YAML values: " + string.Join(", ", missing));
             if (ModuleMinWidthY > ModuleMaxWidthY)
                 throw new InvalidDataException("module_min_width_y must not exceed module_max_width_y.");
-            if (missing.Count > 0)
-                throw new InvalidDataException("Missing or non-positive YAML values: " + string.Join(", ", missing));
+            if (CadFileHandlingAfterBuild != "save_close" && CadFileHandlingAfterBuild != "discard" &&
+                CadFileHandlingAfterBuild != "save_open" && CadFileHandlingAfterBuild != "keep_open_nosave")
+                throw new InvalidDataException("cad_file_handling_after_build must be one of: save_close, discard, save_open, keep_open_nosave.");
             if (CorrugationFilletRadius <= 0) missing.Add("corrugation_fillet_radius");
             if (ExternalFilletRadius <= 0) missing.Add("external_fillet_radius");
             if (InternalFilletRadius <= 0) missing.Add("internal_fillet_radius");

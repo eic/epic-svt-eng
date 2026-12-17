@@ -1,9 +1,7 @@
 // SwSession.cs
 // ------------
-// Thin wrapper around the SOLIDWORKS COM API. It connects to the running SOLIDWORKS
-// session and works exclusively with the part document that is already open in
-// memory: nothing is read from or written to disk here. (Windchill-managed workspace
-// files are not accessible to file dialogs, so the user opens the part first.)
+// Thin wrapper around the SOLIDWORKS COM API. It connects to the running
+// SOLIDWORKS session and provides feature, body, and configuration helpers.
 
 using System;
 using System.Collections.Generic;
@@ -14,30 +12,6 @@ using SolidWorks.Interop.swconst;
 
 namespace DiskInsertTool
 {
-    public class OpenDocInfo
-    {
-        public ModelDoc2 Model;
-        public string Title;   // e.g. "EC-1016-7741.SLDPRT" - what the user sees
-        public string Path;    // full path, or "" for never-saved documents
-        public bool IsPart;
-    }
-
-    public class FeatureInfo
-    {
-        public string Name;
-        public string TypeName;
-        public bool Suppressed;
-        public int Depth;
-        public List<DimensionInfo> Dimensions = new List<DimensionInfo>();
-    }
-
-    public class DimensionInfo
-    {
-        public string FullName;   // e.g. "D1@Sketch8"
-        public double ValueMm;    // for angles this is degrees
-        public bool IsAngle;
-    }
-
     public class SwSession
     {
         public SldWorks App { get; private set; }
@@ -51,46 +25,6 @@ namespace DiskInsertTool
                 throw new InvalidOperationException("SOLIDWORKS must be running before launching this tool.");
             }
             return new SwSession { App = app };
-        }
-
-        // ------------------------------------------------------------------
-        // Open documents
-        // ------------------------------------------------------------------
-
-        public List<OpenDocInfo> ListOpenDocs()
-        {
-            var result = new List<OpenDocInfo>();
-            var docs = (object[])App.GetDocuments();
-            if (docs == null) return result;
-            foreach (ModelDoc2 doc in docs)
-            {
-                if (doc == null) continue;
-                int type = doc.GetType();
-                if (type != (int)swDocumentTypes_e.swDocPART && type != (int)swDocumentTypes_e.swDocASSEMBLY) continue;
-                result.Add(new OpenDocInfo
-                {
-                    Model = doc,
-                    Title = doc.GetTitle(),
-                    Path = doc.GetPathName() ?? "",
-                    IsPart = type == (int)swDocumentTypes_e.swDocPART
-                });
-            }
-            return result;
-        }
-
-        // Find the open PART whose title contains the given text (case-insensitive).
-        // Returns all matches so the caller can disambiguate.
-        public List<OpenDocInfo> FindOpenParts(string titleContains)
-        {
-            return ListOpenDocs()
-                .Where(d => d.IsPart && d.Title.IndexOf(titleContains, StringComparison.OrdinalIgnoreCase) >= 0)
-                .ToList();
-        }
-
-        public void Activate(OpenDocInfo doc)
-        {
-            int err = 0;
-            App.ActivateDoc3(doc.Title, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref err);
         }
 
         // ------------------------------------------------------------------
@@ -120,9 +54,6 @@ namespace DiskInsertTool
                 name, comment ?? "", "", opts, parent ?? "", "", true);
         }
 
-        public static bool DeleteConfig(ModelDoc2 model, string name) =>
-            model.DeleteConfiguration2(name);
-
         // ------------------------------------------------------------------
         // Feature tree
         // ------------------------------------------------------------------
@@ -145,106 +76,6 @@ namespace DiskInsertTool
                 yield return f;
                 f = (Feature)f.GetNextSubFeature();
             }
-        }
-
-        // Depth-first walk of the whole tree, including folder contents and sketches.
-        public static IEnumerable<FeatureInfo> WalkFeatures(ModelDoc2 model)
-        {
-            foreach (var f in TopLevelFeatures(model))
-                foreach (var info in Walk(f, 0))
-                    yield return info;
-        }
-
-        static IEnumerable<FeatureInfo> Walk(Feature f, int depth)
-        {
-            yield return Describe(f, depth);
-            foreach (var sub in SubFeatures(f))
-                foreach (var info in Walk(sub, depth + 1))
-                    yield return info;
-        }
-
-        static FeatureInfo Describe(Feature f, int depth)
-        {
-            var info = new FeatureInfo
-            {
-                Name = f.Name,
-                TypeName = f.GetTypeName2(),
-                Depth = depth
-            };
-            try { info.Suppressed = f.IsSuppressed(); } catch { }
-
-            var dd = (DisplayDimension)f.GetFirstDisplayDimension();
-            while (dd != null)
-            {
-                var dim = (Dimension)dd.GetDimension2(0);
-                if (dim != null)
-                {
-                    bool isAngle = dim.GetType() == (int)swDimensionParamType_e.swDimensionParamTypeDoubleAngular;
-                    double sys = dim.GetSystemValue3((int)swInConfigurationOpts_e.swThisConfiguration, null) is double[] arr && arr.Length > 0
-                        ? arr[0] : dim.SystemValue;
-                    info.Dimensions.Add(new DimensionInfo
-                    {
-                        FullName = dim.FullName,
-                        IsAngle = isAngle,
-                        ValueMm = isAngle ? sys * 180.0 / Math.PI : sys * 1000.0
-                    });
-                }
-                dd = (DisplayDimension)f.GetNextDisplayDimension(dd);
-            }
-            return info;
-        }
-
-        public static Feature FindFeature(ModelDoc2 model, string name)
-        {
-            foreach (var f in TopLevelFeatures(model))
-            {
-                if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
-                foreach (var s in SubFeatures(f))
-                    if (string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)) return s;
-            }
-            return null;
-        }
-
-        // Suppress/unsuppress a feature in the given configurations only
-        // (null/empty -> the active configuration).
-        public static bool SetSuppressed(ModelDoc2 model, string featureName, bool suppress, params string[] configs)
-        {
-            var f = FindFeature(model, featureName);
-            if (f == null) throw new ArgumentException($"Feature not found: '{featureName}'");
-            int state = suppress
-                ? (int)swFeatureSuppressionAction_e.swSuppressFeature
-                : (int)swFeatureSuppressionAction_e.swUnSuppressFeature;
-            if (configs == null || configs.Length == 0)
-                return f.SetSuppression2(state, (int)swInConfigurationOpts_e.swThisConfiguration, null);
-            return f.SetSuppression2(state, (int)swInConfigurationOpts_e.swSpecifyConfiguration, configs);
-        }
-
-        // ------------------------------------------------------------------
-        // Dimensions
-        // ------------------------------------------------------------------
-
-        // Set a dimension by its full name, e.g. "D1@Sketch8", in millimeters
-        // (degrees for angular dimensions). Applies to the given configurations,
-        // or the active one when none are given.
-        public static void SetDimension(ModelDoc2 model, string fullName, double value, params string[] configs)
-        {
-            var dim = (Dimension)model.Parameter(fullName);
-            if (dim == null) throw new ArgumentException($"Dimension not found: '{fullName}'");
-            bool isAngle = dim.GetType() == (int)swDimensionParamType_e.swDimensionParamTypeDoubleAngular;
-            double sys = isAngle ? value * Math.PI / 180.0 : value / 1000.0;
-            int rc = (configs == null || configs.Length == 0)
-                ? dim.SetSystemValue3(sys, (int)swInConfigurationOpts_e.swThisConfiguration, null)
-                : dim.SetSystemValue3(sys, (int)swInConfigurationOpts_e.swSpecifyConfiguration, configs);
-            if (rc != (int)swSetValueReturnStatus_e.swSetValue_Successful)
-                throw new InvalidOperationException($"SetSystemValue3('{fullName}', {value}) returned {(swSetValueReturnStatus_e)rc}");
-        }
-
-        public static double GetDimensionMm(ModelDoc2 model, string fullName)
-        {
-            var dim = (Dimension)model.Parameter(fullName);
-            if (dim == null) throw new ArgumentException($"Dimension not found: '{fullName}'");
-            bool isAngle = dim.GetType() == (int)swDimensionParamType_e.swDimensionParamTypeDoubleAngular;
-            return isAngle ? dim.SystemValue * 180.0 / Math.PI : dim.SystemValue * 1000.0;
         }
 
         // ------------------------------------------------------------------
@@ -570,25 +401,6 @@ namespace DiskInsertTool
                 result.Add($"{(global ? "[global] " : "")}{eq}{(val.Length > 0 ? "  = " + val : "")}");
             }
             return result;
-        }
-
-        public static List<string> GetSolidBodyNames(ModelDoc2 model)
-        {
-            var names = new List<string>();
-            var part = model as PartDoc;
-            if (part == null) return names;
-            var bodies = (object[])part.GetBodies2((int)swBodyType_e.swSolidBody, false);
-            if (bodies == null) return names;
-            foreach (Body2 b in bodies)
-                if (b != null) names.Add(b.Name);
-            return names;
-        }
-
-        // Full rebuild. Returns true when SOLIDWORKS reports no rebuild errors.
-        public static bool Rebuild(ModelDoc2 model)
-        {
-            bool ok = model.ForceRebuild3(false);
-            return ok;
         }
 
         // Collect names of features that currently have rebuild errors/warnings.

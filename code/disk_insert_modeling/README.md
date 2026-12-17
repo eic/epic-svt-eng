@@ -16,8 +16,8 @@ the geometry and edge-selection logic.
 
 The `build` command runs the complete geometry pipeline from scratch. It is not yet
 a progressive or resumable build system: individual pipeline stages cannot be
-selected from the command line, and the generated part is closed at the end of the
-run.
+selected from the command line. The `cad_file_handling_after_build` setting controls
+whether the generated part is saved and whether it remains open.
 
 The current geometry targets the partial-disk prototype. Several dimensions,
 positions, body counts, and feature scopes remain specific to that design.
@@ -39,9 +39,9 @@ Build the Release executable from this directory:
 dotnet build -c Release
 ```
 
-The executable and its runtime YAML file are located in `bin/Release/net48`.
-The runtime YAML is copied only when it does not already exist, so rebuilding does
-not overwrite its build counter or local edits.
+The executable is located in `bin/Release/net48`. Both development and executable
+runs use the single project-level [module_params.yaml](module_params.yaml) by default;
+no separate runtime copy is created.
 
 ## Main build command
 
@@ -77,9 +77,20 @@ these operations in order:
 Rebuild errors are checked after the major stages. Body information and feature
 selection details are written to the run log.
 
-At the end of a build, the tool currently saves both an isometric JPG and an SLDPRT,
-then closes the generated document. The build counter is incremented before the
-geometry build and synchronized between the runtime and source YAML files.
+At the end of a build, `cad_file_handling_after_build` controls the generated CAD
+document:
+
+- `save_close`: save the SLDPRT, then close the document.
+- `discard`: close the document without saving the SLDPRT.
+- `save_open`: save the SLDPRT and leave the document open.
+- `keep_open_nosave`: leave the document open without saving the SLDPRT.
+
+The independent `save_screenshot_after_build` boolean controls whether an isometric
+JPG is saved after each build. It applies to every CAD-file handling mode, including
+`discard` and `keep_open_nosave`.
+
+The build counter is incremented before the geometry build and saved in the selected
+YAML file.
 
 ## Parameters
 
@@ -122,9 +133,13 @@ position trims, joining-plate profiles, and inlet coordinates.
 - `proto_internal_y_values`, `proto_internal_bodies`, and `proto_y_tolerance_mm`:
   control those additional edge selections.
 - `build_count`: counter included in generated filenames.
+- `cad_file_handling_after_build`: `save_close`, `discard`, `save_open`, or
+  `keep_open_nosave`, as described above.
+- `save_screenshot_after_build`: `true` to save an isometric JPG after each build;
+  `false` to skip screenshot export.
 
-The checked-in YAML currently creates actual finishing fillets but only visualizes
-glue-joint chamfers.
+The default YAML currently creates both actual finishing fillets and glue-joint
+chamfers.
 
 ## Standalone finishing commands
 
@@ -141,7 +156,7 @@ prepared part when its corresponding option is enabled.
 - `chamfer-visualize` selects glue-joint edges from planar YZ trim faces. Depending
   on the YAML setting, it creates chamfers or hidden diagnostic sketches.
 
-Unlike `build`, these commands do not automatically save or close the active part.
+These commands do not automatically save or close the active part.
 Prepared example parts are in
 [partial_disk_proto_manually_built_examples](partial_disk_proto_manually_built_examples).
 

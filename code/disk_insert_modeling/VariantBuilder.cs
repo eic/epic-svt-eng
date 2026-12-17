@@ -13,7 +13,7 @@
 //   7. Ten 0.8 mm shells, then cuts at positions 11/12/13 (|X|=374/361/351).
 //
 // All lengths in this file are in millimetres; they are converted to metres at the
-// API boundary. Program.cs handles screenshots, periodic SLDPRT export, and closure.
+// API boundary. Program.cs handles optional screenshots, SLDPRT export, and closure.
 
 using System;
 using System.Collections.Generic;
@@ -91,7 +91,6 @@ namespace DiskInsertTool
 
     public class VariantBuilder
     {
-        readonly SldWorks _app;
         readonly ModelDoc2 _doc;
         readonly FeatureManager _fm;
         readonly SketchManager _sm;
@@ -102,7 +101,6 @@ namespace DiskInsertTool
 
         public VariantBuilder(SldWorks app, ModelDoc2 newPart)
         {
-            _app = app;
             _doc = newPart;
             _fm = _doc.FeatureManager;
             _sm = _doc.SketchManager;
@@ -370,18 +368,6 @@ namespace DiskInsertTool
             return surfaces.Count(s => s.IsPlane()) == 1 && surfaces.Count(s => s.IsCylinder()) == 1;
         }
 
-        static bool PlaneParallelToXY(Edge edge)
-        {
-            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
-            if (adjacent == null || adjacent.Length != 2) return false;
-            var faces = adjacent.Cast<Face2>().ToArray();
-            var plane = faces.Select(f => (Surface)f.GetSurface()).FirstOrDefault(s => s.IsPlane());
-            if (plane == null) return false;
-            var normal = (double[])faces.First(f => ((Surface)f.GetSurface()).IsPlane()).Normal;
-            return Math.Abs(normal[0]) < 0.0001 && Math.Abs(normal[1]) < 0.0001 &&
-                   Math.Abs(Math.Abs(normal[2]) - 1.0) < 0.0001;
-        }
-
         static List<Edge> ApplyInnerEndpointRule(List<Edge> candidates)
         {
             // Inner-ness is local to a collinear run of edges. Compare only
@@ -403,11 +389,6 @@ namespace DiskInsertTool
                 if (!moreInnerCollinear) result.Add(edge);
             }
             return result;
-        }
-
-        static bool HasAcutePlaneCylinderCorner(Edge edge)
-        {
-            return ClassifyCornerEdge(edge) != 0;
         }
 
         // 0 = smooth G1 continuation; 2 = tangent cusp (external);
@@ -453,33 +434,6 @@ namespace DiskInsertTool
             double arcSide = m[1] - arcFarY.Value;
             double planeSide = m[1] - planeFarY.Value;
             return arcSide * planeSide > 0 ? 2 : 0;
-        }
-
-        static string DescribeClassification(Edge edge)
-        {
-            if (!TryGetXEdge(edge, out var p0, out var p1)) return "no endpoints";
-            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
-            if (adjacent == null || adjacent.Length != 2) return "not two faces";
-            var faces = adjacent.Cast<Face2>().ToArray();
-            var surfaces = faces.Select(f => (Surface)f.GetSurface()).ToArray();
-            int pi = surfaces[0].IsPlane() ? 0 : 1;
-            int ci = 1 - pi;
-            var n = Normalize((double[])faces[pi].Normal);
-            var cp = (double[])surfaces[ci].CylinderParams;
-            // SolidWorks CylinderParams is axis point, axis direction, radius.
-            var axisPoint = new[] { cp[0], cp[1], cp[2] };
-            var axis = Normalize(new[] { cp[3], cp[4], cp[5] });
-            var m = new[] { (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2 };
-            var center = Add(axisPoint, Scale(axis, Dot(Subtract(m, axisPoint), axis)));
-            var radial = Normalize(Subtract(m, center));
-            var cylinderNormal = faces[ci].FaceInSurfaceSense() ? radial : Negate(radial);
-            double normalDot = Dot(n, cylinderNormal);
-            if (Math.Abs(normalDot) < 0.999) return $"G0 normalDot={normalDot:0.######}";
-            var cylinderTangent = Normalize(Cross(axis, radial));
-            var planeTangent = Normalize(Cross(n, new[] { 1.0, 0.0, 0.0 }));
-            double? ay = ProfileFarEndpointY(faces[ci], m, cylinderTangent);
-            double? ly = ProfileFarEndpointY(faces[pi], m, planeTangent);
-            return $"tangent normalDot={normalDot:0.######} Py={m[1] * 1000:0.###} Ay={(ay.HasValue ? ay.Value * 1000 : 0):0.###} Ly={(ly.HasValue ? ly.Value * 1000 : 0):0.###}";
         }
 
         static double? ProfileFarEndpointY(Face2 face, double[] contact, double[] tangent)
@@ -583,8 +537,6 @@ namespace DiskInsertTool
             }
             else Log.Info($"  could not name sketch for {sketchName} ({lines.Count} lines drawn)");
         }
-
-        static string Arg(ModuleParams prm, string name) => null; // TODO: wire CLI args through if needed
 
         public static ModelDoc2 NewPart(SldWorks app)
         {
@@ -1091,23 +1043,23 @@ namespace DiskInsertTool
                         double outerX1 = sign * 385.84;
                         if (top)
                         {
-                            PlateLine(sign * 355, y1, sign * 355, 216.2562, z);
-                            PlateLine(sign * 355, 216.2562, sign * 378, 216.2562, z);
-                            PlateLine(sign * 378, 216.2562, sign * 378, y0, z);
-                            PlateLine(sign * 378, y0, outerX0, y0, z);
-                            PlateArc(outerX0, y0, outerX1, y1, z, sign > 0 ? 1 : -1);
-                            PlateLine(outerX1, y1, sign * 355, y1, z);
+                            PlateLine(sign * 355, y1, sign * 355, 216.2562);
+                            PlateLine(sign * 355, 216.2562, sign * 378, 216.2562);
+                            PlateLine(sign * 378, 216.2562, sign * 378, y0);
+                            PlateLine(sign * 378, y0, outerX0, y0);
+                            PlateArc(outerX0, y0, outerX1, y1);
+                            PlateLine(outerX1, y1, sign * 355, y1);
                         }
                         else
                         {
-                            PlateLine(sign * 378, y0, sign * 378, 198.9126, z);
-                            PlateLine(sign * 378, 198.9126, sign * 365, 198.9126, z);
-                            PlateLine(sign * 365, 198.9126, sign * 365, 233.8421, z);
-                            PlateLine(sign * 365, 233.8421, sign * 355, 233.8421, z);
-                            PlateLine(sign * 355, 233.8421, sign * 355, y1, z);
-                            PlateLine(sign * 355, y1, outerX1, y1, z);
-                            PlateArc(outerX0, y0, outerX1, y1, z, sign > 0 ? 1 : -1);
-                            PlateLine(sign * 378, y0, outerX0, y0, z);
+                            PlateLine(sign * 378, y0, sign * 378, 198.9126);
+                            PlateLine(sign * 378, 198.9126, sign * 365, 198.9126);
+                            PlateLine(sign * 365, 198.9126, sign * 365, 233.8421);
+                            PlateLine(sign * 365, 233.8421, sign * 355, 233.8421);
+                            PlateLine(sign * 355, 233.8421, sign * 355, y1);
+                            PlateLine(sign * 355, y1, outerX1, y1);
+                            PlateArc(outerX0, y0, outerX1, y1);
+                            PlateLine(sign * 378, y0, outerX0, y0);
                         }
                     }
                     var plateSketch = (Sketch)_sm.ActiveSketch;
@@ -1136,14 +1088,14 @@ namespace DiskInsertTool
                     return f;
                 }
 
-                void PlateLine(double x1, double y1, double x2, double y2, double z)
+                void PlateLine(double x1, double y1, double x2, double y2)
                 {
                     // Sketch coordinates are local to the offset plane; its Z origin is
                     // supplied by the reference plane, so sketch Z must be zero.
                     _sm.CreateLine(x1 * MM, y1 * MM, 0, x2 * MM, y2 * MM, 0);
                 }
 
-                void PlateArc(double x1, double y1, double x2, double y2, double z, int direction)
+                void PlateArc(double x1, double y1, double x2, double y2)
                 {
                     // A three-point arc fixes the short R458 branch explicitly. The
                     // midpoint is on the same circle, between the two endpoints.
@@ -1365,7 +1317,6 @@ namespace DiskInsertTool
                                 new { Position = 11, Center = InletCenter(11), Body = NamedBody("TOP-R") },
                                 new { Position = 13, Center = InletCenter(13), Body = NamedBody("TOP-R") }
                             };
-                            const double depth = 3.51; // 3.5 mm boss + 0.01 to break through
                             SelectPlane("Front Plane");
                             _sm.InsertSketch(true);
                             _sm.AddToDB = true;
@@ -1503,84 +1454,6 @@ namespace DiskInsertTool
                             }
                         }
 
-                        void ApplyFinishingFeatures(InsertGeometry g)
-                        {
-                            // External and internal fillets blunt the sharp corners at the
-                            // widest edge of each approximately trapezoidal channel. All
-                            // candidate edges are parallel to global X. The glue-joint
-                            // chamfer is applied to the outer contour of the leading face,
-                            // the YZ-parallel face nearest X=0.
-                            var recipes = new[]
-                            {
-                                new { Name = "TOP-R", X = 1, Z = -9.7, External = "Fillet1", Internal = "Fillet14", Chamfer = "Chamfer5" },
-                                new { Name = "BOT-R", X = 1, Z = -7.2, External = "Fillet2", Internal = "Fillet13", Chamfer = "Chamfer6" },
-                                new { Name = "BOT-L", X = -1, Z = -9.7, External = "Fillet10", Internal = "Fillet15", Chamfer = "Chamfer3" },
-                                new { Name = "TOP-L", X = -1, Z = -5.9, External = "Fillet4", Internal = "Fillet16", Chamfer = "Chamfer2" }
-                            };
-                            foreach (var recipe in recipes)
-                            {
-                                var body = NamedBody(recipe.Name);
-                                var edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
-                                Log.Info($"{recipe.Name}: body={body.Name}, edges={edges.Count}, z={recipe.Z}");
-
-                                var external = edges.Where(e => IsExternalCornerEdge(e, recipe.Z) &&
-                                    RayToX0Clear(body, e)).ToList();
-                                Log.Info($"{recipe.External}: {recipe.Name}, external X-parallel edges={external.Count}");
-                                // Snapshot external edge midpoints BEFORE filleting: the
-                                // fillet feature invalidates (disconnects) these Edge COM
-                                // objects, so the internal-edge pass must match against
-                                // managed point data, not stale Edge references.
-                                var externalMids = external
-                                    .Select(XEdgeMidpoint)
-                                    .Where(m => m != null)
-                                    .Select(m => new { y = m[1] * 1000, z = m[2] * 1000 })
-                                    .ToList();
-                                CreateFillet(external, g.ExternalFilletRadius, recipe.External, recipe.Name);
-
-                                body = NamedBody(recipe.Name);
-                                edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
-                                var internalEdges = edges.Where(e =>
-                                {
-                                    var m = XEdgeMidpoint(e);
-                                    if (m == null) return false;
-                                    double y = m[1] * 1000, z = m[2] * 1000;
-                                    if (!IsInternalCornerEdge(e)) return false;
-                                    // Necessary condition: within corrugation_fillet_radius
-                                    // (Y/Z only) of a recorded external edge midpoint.
-                                    return externalMids.Any(x =>
-                                    {
-                                        double dy = y - x.y, dz = z - x.z;
-                                        return Math.Sqrt(dy * dy + dz * dz) <= g.BendRadius + 0.05;
-                                    });
-                                }).ToList();
-                                Log.Info($"{recipe.Internal}: {recipe.Name}, internal X-parallel edges={internalEdges.Count}");
-                                CreateFillet(internalEdges, g.InternalFilletRadius, recipe.Internal, recipe.Name);
-
-                                body = NamedBody(recipe.Name);
-                                edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
-                                var chamferEdges = LeadingContourEdges(body, edges, recipe.X);
-                                Log.Info($"{recipe.Chamfer}: {recipe.Name}, leading-contour edges={chamferEdges.Count}");
-                                _doc.ClearSelection2(true);
-                                foreach (var edge in chamferEdges) ((Entity)edge).Select4(true, SelData(0));
-                                var chamfer = _fm.InsertFeatureChamfer(2, 0,
-                                    g.GlueJointChamferLengthX * MM, g.GlueJointChamferHeightY * MM, 0, 0, 0, 0);
-                                _doc.ClearSelection2(true);
-                                if (chamfer == null) throw new InvalidOperationException($"Chamfer failed for {recipe.Name}.");
-                                Rename(chamfer, recipe.Chamfer);
-                            }
-                        }
-
-                        Body2 FindFinishedBody(int side, double z)
-                        {
-                            return ((object[])((PartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
-                                .Cast<Body2>().Single(b =>
-                                {
-                                    var box = (double[])b.GetBodyBox();
-                                    double cx = (box[0] + box[3]) * 500.0;
-                                    return Math.Sign(cx) == side && Math.Abs(box[2] * 1000 - z) < 0.2;
-                                });
-                        }
-
                         void CreateFillet(List<Edge> edges, double radius, string name, string bodyName)
                         {
                             if (edges.Count == 0) throw new InvalidOperationException($"No {name} edges found for {bodyName}.");
@@ -1622,48 +1495,6 @@ namespace DiskInsertTool
                             return fillet;
                         }
 
-                        static bool MatchesXCoord(Edge edge, (double xmin, double xmax, double y, double z) coord)
-                        {
-                            if (!TryGetXEdge(edge, out var a0, out var a1)) return false;
-                            return Math.Abs(Math.Min(a0[0], a1[0]) * 1000 - coord.xmin) < 0.01 &&
-                                   Math.Abs(Math.Max(a0[0], a1[0]) * 1000 - coord.xmax) < 0.01 &&
-                                   Math.Abs(a0[1] * 1000 - coord.y) < 0.01 &&
-                                   Math.Abs(a0[2] * 1000 - coord.z) < 0.01;
-                        }
-
-                        // Step 3 heuristic. For a candidate edge:
-                        //   3a: inner_endpoint = endpoint with the smallest |x|.
-                        //   3b: is_really_inner_check_line = segment from inner_endpoint
-                        //       to (x=0, y=inner.y, z=inner.z).
-                        //   3c: if that segment intersects or touches the body at ANY
-                        //       point other than inner_endpoint itself, disqualify.
-                        // Works for both sides: the smallest-|x| endpoint is closest to
-                        // the part center, and the ray always travels toward x = 0.
-                        bool RayToX0Clear(Body2 body, Edge edge)
-                        {
-                            if (!TryGetXEdge(edge, out var p0, out var p1)) return false;
-                            var inner = Math.Abs(p0[0]) <= Math.Abs(p1[0]) ? p0 : p1;
-                            const double tol = 0.00005; // ~0.05 um on-face tolerance
-                            const double startEps = 0.0001; // skip a hair past the endpoint
-                            var faces = ((object[])body.GetFaces()).Cast<Face2>()
-                                .Select(f => (Surface)f.GetSurface()).ToList();
-                            int samples = 400;
-                            for (int i = 1; i <= samples; i++)
-                            {
-                                double frac = (double)i / samples;
-                                double px = inner[0] * (1.0 - frac);
-                                if (Math.Abs(px - inner[0]) < startEps) continue;
-                                foreach (var s in faces)
-                                {
-                                    var cp = (double[])s.GetClosestPointOn(px, inner[1], inner[2]);
-                                    if (cp == null) continue;
-                                    double dx = cp[0] - px, dy = cp[1] - inner[1], dz = cp[2] - inner[2];
-                                    if (dx * dx + dy * dy + dz * dz < tol * tol) return false;
-                                }
-                            }
-                            return true;
-                        }
-
                         static bool TryGetXEdge(Edge edge, out double[] p0, out double[] p1)
                         {
                             p0 = null;
@@ -1677,78 +1508,6 @@ namespace DiskInsertTool
                             return Math.Abs(p1[1] - p0[1]) < 0.00001 &&
                                    Math.Abs(p1[2] - p0[2]) < 0.00001 &&
                                    Math.Abs(p1[0] - p0[0]) > 0.001;
-                        }
-
-                        static bool IsExternalCornerEdge(Edge edge, double bodyMinZ)
-                        {
-                            if (!TryGetXEdge(edge, out var p0, out var p1)) return false;
-                            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
-                            if (adjacent == null || adjacent.Length != 2) return false;
-                            var faces = adjacent.Cast<Face2>().ToArray();
-                            var surfaces = faces.Select(f => (Surface)f.GetSurface()).ToArray();
-                            bool planeAndSweptArc = surfaces.Count(s => s.IsPlane()) == 1 &&
-                                                    surfaces.Count(s => s.IsCylinder()) == 1;
-                            if (!planeAndSweptArc) return false;
-                            int planeIndex = surfaces[0].IsPlane() ? 0 : 1;
-                            var planeNormal = (double[])faces[planeIndex].Normal;
-                            bool parallelToXY = Math.Abs(planeNormal[0]) < 0.0001 &&
-                                                Math.Abs(planeNormal[1]) < 0.0001 &&
-                                                Math.Abs(Math.Abs(planeNormal[2]) - 1.0) < 0.0001;
-                            if (!parallelToXY) return false;
-                            // (Step 3 — the per-body ray-to-x0 emptiness check — is
-                            // applied by the caller, which needs the body reference.)
-                            return true;
-                        }
-
-                        static double[] XEdgeMidpoint(Edge edge)
-                        {
-                            if (!TryGetXEdge(edge, out var p0, out var p1)) return null;
-                            return new[] { (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2 };
-                        }
-
-                        static double EdgeDistanceMm(Edge first, Edge second)
-                        {
-                            if (!TryGetXEdge(first, out var a0, out var a1) ||
-                                !TryGetXEdge(second, out var b0, out var b1)) return double.PositiveInfinity;
-                            double dy = (a0[1] + a1[1] - b0[1] - b1[1]) * 500.0;
-                            double dz = (a0[2] + a1[2] - b0[2] - b1[2]) * 500.0;
-                            return Math.Sqrt(dy * dy + dz * dz);
-                        }
-                        static bool IsInternalCornerEdge(Edge edge)
-                        {
-                            if (!TryGetXEdge(edge, out var p0, out var p1)) return false;
-                            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
-                            if (adjacent == null || adjacent.Length != 2) return false;
-                            var faces = adjacent.Cast<Face2>().ToArray();
-                            var surfaces = faces.Select(f => (Surface)f.GetSurface()).ToArray();
-                            if (surfaces.Count(s => s.IsPlane()) != 1 || surfaces.Count(s => s.IsCylinder()) != 1)
-                                return false;
-                            int planeIndex = surfaces[0].IsPlane() ? 0 : 1;
-                            var normal = (double[])faces[planeIndex].Normal;
-                            if (Math.Abs(normal[0]) > 0.0001 || Math.Abs(normal[1]) > 0.0001 ||
-                                Math.Abs(Math.Abs(normal[2]) - 1.0) > 0.0001) return false;
-                            return true;
-                        }
-
-                        static List<Edge> LeadingContourEdges(Body2 body, List<Edge> edges, int side)
-                        {
-                            var box = (double[])body.GetBodyBox();
-                            double leadingX = side > 0 ? box[0] : box[3];
-                            var leadingFaces = ((object[])body.GetFaces()).Cast<Face2>().Where(face =>
-                            {
-                                var surface = (Surface)face.GetSurface();
-                                if (!surface.IsPlane()) return false;
-                                var fb = (double[])face.GetBox();
-                                return Math.Abs(fb[0] - leadingX) < 0.00001 && Math.Abs(fb[3] - leadingX) < 0.00001;
-                            }).ToList();
-                            var result = new List<Edge>();
-                            foreach (var face in leadingFaces)
-                            {
-                                var faceEdges = ((object[])face.GetEdges()).Cast<Edge>();
-                                foreach (var edge in faceEdges)
-                                    if (!result.Contains(edge)) result.Add(edge);
-                            }
-                            return result;
                         }
 
                         // ------------------------------------------------------------------
@@ -1770,21 +1529,6 @@ namespace DiskInsertTool
             _doc.ClearSelection2(true);
             if (!_ext.SelectByID2(name, "SKETCH", 0, 0, 0, false, mark, null, 0))
                 throw new InvalidOperationException($"Could not select sketch '{name}'.");
-        }
-
-        void SelectSketchSegmentByType(string sketchName, swSketchSegments_e type, bool construction, int mark)
-        {
-            var feat = SwSession.FindFeature(_doc, sketchName);
-            var sk = (Sketch)feat.GetSpecificFeature2();
-            foreach (SketchSegment s in (object[])sk.GetSketchSegments())
-            {
-                if ((swSketchSegments_e)s.GetType() == type && s.ConstructionGeometry == construction)
-                {
-                    s.Select4(true, SelData(mark));
-                    return;
-                }
-            }
-            throw new InvalidOperationException($"No {type} (construction={construction}) in '{sketchName}'.");
         }
 
         SelectData SelData(int mark)

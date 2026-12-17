@@ -10,7 +10,6 @@ bin/Release/net48/*
 !bin/Release/net48/DiskInsertTool.exe
 !bin/Release/net48/DiskInsertTool.exe.config
 !bin/Release/net48/YamlDotNet.dll
-!bin/Release/net48/module_params.yaml
 
 # Runtime diagnostics and generated geometry are not build products.
 bin/Release/net48/logs/
