@@ -107,6 +107,136 @@ namespace DiskInsertTool
             _ext = _doc.Extension;
         }
 
+        // Visualize glue-joint chamfer candidates on each body. The candidate
+        // edges are exactly the edges of planar YZ faces produced by the
+        // "trim to module at position ..." cuts. No chamfers are created.
+        public void ProcessGlueJointChamferEdges(ModuleParams prm)
+        {
+            bool visualize = prm.ShouldOnlyVisualizeGlueJointChamfers;
+            if (visualize) RemoveChamferDiagnosticSketches();
+            var trimHalfX = new[] { 374.0, 361.0, 351.0 };
+            foreach (var name in new[] { "TOP-R", "BOT-R", "BOT-L", "TOP-L" })
+            {
+                var body = NamedBody(name);
+                var candidates = new List<Edge>();
+                foreach (var face in ((object[])body.GetFaces()).Cast<Face2>())
+                {
+                    var surface = (Surface)face.GetSurface();
+                    if (!surface.IsPlane()) continue;
+                    var normal = Normalize((double[])face.Normal);
+                    if (Math.Abs(Math.Abs(normal[0]) - 1.0) > 0.0001) continue;
+                    var box = (double[])face.GetBox();
+                    double x = (box[0] + box[3]) / 2 * 1000;
+                    if (!trimHalfX.Any(h => Math.Abs(Math.Abs(x) - h) < 0.001)) continue;
+                    if (Math.Abs(box[3] - box[0]) > 0.000001) continue;
+                    candidates.AddRange(((object[])face.GetEdges()).Cast<Edge>());
+                }
+                candidates = candidates.Distinct().ToList();
+                int trimFaceCount = candidates.Count;
+
+                // Keep only Y-parallel edges: X and Z must be constant between
+                // the two endpoints.
+                candidates = candidates.Where(IsYParallelEdge).ToList();
+                int yParallelCount = candidates.Count;
+
+                // Find the maximum Z among all remaining endpoints on this body,
+                // then retain only edges whose endpoints are both at that Z.
+                double maxZ = candidates.Count == 0 ? 0 : candidates.Max(EdgeMaxEndpointZ);
+                candidates = candidates.Where(e => EdgeAtZ(e, maxZ)).ToList();
+
+                if (!visualize)
+                {
+                    CreateGlueJointChamfer(candidates, prm, name);
+                    continue;
+                }
+                var lines = SnapshotAnyEdges(candidates);
+                Log.Info($"{name}: trimFace={trimFaceCount}, yParallel={yParallelCount}, " +
+                         $"maxZ={maxZ * 1000:0.###} mm, final={candidates.Count}, drawn={lines.Count}");
+                DrawEdgeSet($"glue_joint_chamfer_edges_{name}", lines);
+            }
+            _doc.ViewZoomtofit2();
+        }
+
+        static bool TryGetEdgeEndpoints(Edge edge, out double[] p0, out double[] p1)
+        {
+            p0 = null;
+            p1 = null;
+            var v0 = edge.GetStartVertex() as Vertex;
+            var v1 = edge.GetEndVertex() as Vertex;
+            if (v0 == null || v1 == null) return false;
+            p0 = v0.GetPoint() as double[];
+            p1 = v1.GetPoint() as double[];
+            return p0 != null && p1 != null;
+        }
+
+        static bool IsYParallelEdge(Edge edge)
+        {
+            if (!TryGetEdgeEndpoints(edge, out var p0, out var p1)) return false;
+            const double tol = 0.000001;
+            return Math.Abs(p1[0] - p0[0]) < tol && Math.Abs(p1[2] - p0[2]) < tol &&
+                   Math.Abs(p1[1] - p0[1]) > tol;
+        }
+
+        static double EdgeMaxEndpointZ(Edge edge)
+        {
+            if (!TryGetEdgeEndpoints(edge, out var p0, out var p1)) return double.NegativeInfinity;
+            return Math.Max(p0[2], p1[2]);
+        }
+
+        static bool EdgeAtZ(Edge edge, double z)
+        {
+            if (!TryGetEdgeEndpoints(edge, out var p0, out var p1)) return false;
+            const double tol = 0.000001;
+            return Math.Abs(p0[2] - z) < tol && Math.Abs(p1[2] - z) < tol;
+        }
+
+        void CreateGlueJointChamfer(List<Edge> edges, ModuleParams prm, string bodyName)
+        {
+            if (edges.Count == 0) throw new InvalidOperationException($"No glue-joint chamfer edges found for {bodyName}.");
+            _doc.ClearSelection2(true);
+            foreach (var edge in edges) ((Entity)edge).Select4(true, null);
+            var chamfer = _fm.InsertFeatureChamfer(2, 0,
+                prm.GlueJointChamferLengthX * MM, prm.GlueJointChamferHeightY * MM, 0, 0, 0, 0);
+            _doc.ClearSelection2(true);
+            if (chamfer == null) throw new InvalidOperationException($"Glue-joint chamfer failed for {bodyName}.");
+            Rename(chamfer, $"glue_joint_chamfer_{bodyName}");
+        }
+
+        static List<(double[] p0, double[] p1)> SnapshotAnyEdges(IEnumerable<Edge> edges)
+        {
+            var lines = new List<(double[] p0, double[] p1)>();
+            foreach (var edge in edges)
+            {
+                var v0 = edge.GetStartVertex() as Vertex;
+                var v1 = edge.GetEndVertex() as Vertex;
+                if (v0 == null || v1 == null) continue;
+                var p0 = v0.GetPoint() as double[];
+                var p1 = v1.GetPoint() as double[];
+                if (p0 != null && p1 != null) lines.Add((p0, p1));
+            }
+            return lines;
+        }
+
+        void RemoveChamferDiagnosticSketches()
+        {
+            var features = new List<Feature>();
+            var feature = (Feature)_doc.FirstFeature();
+            while (feature != null)
+            {
+                if (feature.Name.StartsWith("glue_joint_chamfer_edges_", StringComparison.OrdinalIgnoreCase))
+                    features.Add(feature);
+                feature = (Feature)feature.GetNextFeature();
+            }
+            foreach (var old in features)
+            {
+                _doc.ClearSelection2(true);
+                old.Select2(false, 0);
+                _doc.DeleteSelection(false);
+            }
+            _doc.ClearSelection2(true);
+            _doc.EditRebuild3();
+        }
+
         // Steps 0-5 specifically determine which X-parallel channel-feature
         // edges receive external_finishing_fillet and internal_finishing_fillet.
         // Visualization mode creates hidden diagnostic sketches; make-fillets

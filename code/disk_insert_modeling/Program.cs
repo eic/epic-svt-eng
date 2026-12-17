@@ -81,6 +81,8 @@ namespace DiskInsertTool
                                 });
                                 if (!prm.ShouldUsePreexistingTestFileForFinishingFilletsSelection)
                                     builder.ProcessChannelFilletEdges(prm);
+                                if (!prm.ShouldUsePreexistingTestFileForGlueJointChamfersSelection)
+                                    builder.ProcessGlueJointChamferEdges(prm);
                                                             Log.Info($"Build {buildNumber} complete; closing generated part.");
                                 return 0;
                             }
@@ -111,6 +113,33 @@ namespace DiskInsertTool
                             TestBlockFillet(sw.App);
                             return 0;
                         }
+
+            if (mode == "chamfer-visualize")
+            {
+                string testPath = prm.ReadyToTestChamfersPath;
+                if (!Path.IsPathRooted(testPath))
+                {
+                    string projectDirectory = Path.GetFullPath(Path.Combine(exeDir, "..", "..", ".."));
+                    testPath = Path.Combine(projectDirectory, testPath.Replace('/', Path.DirectorySeparatorChar));
+                }
+                testPath = Path.GetFullPath(testPath);
+                var active = (ModelDoc2)sw.App.ActiveDoc;
+                if (prm.ShouldUsePreexistingTestFileForGlueJointChamfersSelection &&
+                    (active == null || !active.GetTitle().Equals("ready-to-test-chamfers.SLDPRT", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (!File.Exists(testPath)) { Log.Error($"Chamfer test file not found: {testPath}"); return 2; }
+                    int openError = 0, openWarning = 0;
+                    Log.Info($"Opening chamfer test file: {testPath}");
+                    active = (ModelDoc2)sw.App.OpenDoc6(testPath, (int)swDocumentTypes_e.swDocPART,
+                        (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref openError, ref openWarning);
+                    if (active == null) { Log.Error($"Could not open chamfer test file; err={openError} warn={openWarning}"); return 2; }
+                }
+                int activateError = 0;
+                sw.App.ActivateDoc3(active.GetTitle(), false,
+                    (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref activateError);
+                new VariantBuilder(sw.App, active).ProcessGlueJointChamferEdges(prm);
+                return 0;
+            }
 
             // highlight: run the YAML-controlled channel finishing-fillet mode.
             // Open the prepared test document automatically when requested.

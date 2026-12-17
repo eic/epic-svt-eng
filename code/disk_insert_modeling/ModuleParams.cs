@@ -63,9 +63,17 @@ namespace DiskInsertTool
         [YamlMember(Alias = "ready_to_test_fillets_path")]
         public string ReadyToTestFilletsPath { get; set; } = "partial_disk_proto_manually_built_examples/ready-to-test-fillets.SLDPRT";
 
-        // Optional prototype-only additions for channel-feature finishing fillets,
-        // applied after normal Steps 0-5 select the X-parallel channel edges
-        // for external_finishing_fillet and internal_finishing_fillet.
+        [YamlMember(Alias = "should_only_visualize_glue_joint_chamfers")]
+        public bool ShouldOnlyVisualizeGlueJointChamfers { get; set; } = true;
+
+        [YamlMember(Alias = "should_use_preexisting_test_file_for_glue_joint_chamfers_selection")]
+        public bool ShouldUsePreexistingTestFileForGlueJointChamfersSelection { get; set; } = true;
+
+        [YamlMember(Alias = "ready_to_test_chamfers_path")]
+        public string ReadyToTestChamfersPath { get; set; } = "partial_disk_proto_manually_built_examples/ready-to-test-chamfers.SLDPRT";
+
+        // Extra internal finishing-fillet edges used only by the partial disk
+        // prototype's special edge-trim pieces. Added after normal Steps 0-5.
         [YamlMember(Alias = "proto_edges_mode")]
         public bool ProtoEdgesMode { get; set; } = false;
 

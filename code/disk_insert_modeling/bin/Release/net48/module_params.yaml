@@ -31,20 +31,21 @@ inlet_hole_diameters_by_position:
 build_count: 406
 save_every_n_builds: 5
 
-# Selection controls of X-parallel channel edges for external_finishing_fillet
-# and internal_finishing_fillet. true = create only hidden 3D diagnostic sketches;
-# false = create the actual finishing fillets without diagnostic sketches.
+# Option instead of building actual finishing fillets and chamfers on the channels
+# to instead have the program just make 3D sketches illustrating the selections that
+# would be used for the actual features.
 should_only_visualize_finishing_fillets: false
-# Whether finishing-fillet selection uses the prepared test document:
-#   true  = use the already-open ready-to-test-fillets.SLDPRT test document;
-#           do not construct a new part first.
-#   false = use the new part produced by the normal full build.
-should_use_preexisting_test_file_for_finishing_fillets_selection: true
-# Project-relative path to the prepared test document.
-ready_to_test_fillets_path: partial_disk_proto_manually_built_examples/ready-to-test-fillets.SLDPRT
+should_only_visualize_glue_joint_chamfers: true
 
-# Prototype-only additions applied after normal Steps 0-5. These only add
-# internal_finishing_fillet edges; normal selections are never changed.
+# Partially pre-built solidworks part files for testing finishing fillet and chamfer construction
+# The booleans below control whether to use these or not.
+ready_to_test_fillets_path: partial_disk_proto_manually_built_examples/ready-to-test-fillets.SLDPRT
+ready_to_test_chamfers_path: partial_disk_proto_manually_built_examples/ready-to-test-chamfers.SLDPRT
+should_use_preexisting_test_file_for_finishing_fillets_selection: true
+should_use_preexisting_test_file_for_glue_joint_chamfers_selection: true
+
+# Prototype-only additional channel fillet selections (i.e. extra internal_finishing_fillet
+# edges that happen at the special edge trim pieces that are part of the PARTIAL DISK PROTO design.
 proto_edges_mode: true
 proto_internal_y_values: [171.062, 245.962]  # mm
 proto_internal_bodies: [BOT-R, BOT-L]
