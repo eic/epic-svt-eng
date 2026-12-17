@@ -88,11 +88,8 @@ namespace DiskInsertTool
                                 {
                                                                 try { SaveIsometricJpg(newPart, exeDir, prm.BuildCount); }
                                                                 catch (Exception ex) { Log.Error($"Could not save isometric screenshot: {ex.Message}"); }
-                                                                if (prm.BuildCount % prm.SaveEveryNBuilds == 0)
-                                                                {
-                                                                    try { SaveGeneratedPart(newPart, exeDir, prm.BuildCount); }
-                                                                    catch (Exception ex) { Log.Error($"Could not save generated part: {ex.Message}"); }
-                                                                }
+                                                                try { SaveGeneratedPart(newPart, exeDir, prm.BuildCount); }
+                                                                catch (Exception ex) { Log.Error($"Could not save generated part: {ex.Message}"); }
                                     try
                                                                                                     {
                                                                                                         // SaveAs2 can rename the in-memory document to the exported
@@ -112,6 +109,17 @@ namespace DiskInsertTool
                             TestBlockFillet(sw.App);
                             return 0;
                         }
+
+            // highlight: operate on the doc already open in SOLIDWORKS and select
+            // the external-fillet candidate edges so the user can see them in the UI.
+            if (mode == "highlight")
+            {
+                var active = (ModelDoc2)sw.App.ActiveDoc;
+                if (active == null) { Log.Error("No active document in SOLIDWORKS."); return 2; }
+                Log.Info($"Highlighting external fillet candidates on '{active.GetTitle()}'.");
+                new VariantBuilder(sw.App, active).HighlightExternalCandidates(prm);
+                return 0;
+            }
 
                         // --open <path>: open a fresh read-only reference for this inspection run.
             string openPath = Arg(args, "--open");

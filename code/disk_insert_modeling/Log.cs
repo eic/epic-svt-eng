@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using SolidWorks.Interop.sldworks;
 
 namespace DiskInsertTool
 {
@@ -33,7 +34,7 @@ namespace DiskInsertTool
             Console.Out.Flush();
             if (_path != null)
             {
-                try { File.AppendAllText(_path, line + Environment.NewLine); }
+                try { File.AppendAllText(_path, line + System.Environment.NewLine); }
                 catch { /* never let logging break the run */ }
             }
             else
@@ -43,5 +44,11 @@ namespace DiskInsertTool
         }
 
         public static void Error(string msg) => Info("ERROR: " + msg);
+
+        public static void Definition(string label, Feature feature)
+        {
+            foreach (var line in SwSession.DescribeFeatureData(feature))
+                Info(label + " def: " + line.Trim());
+        }
     }
 }

@@ -107,6 +107,231 @@ namespace DiskInsertTool
             _ext = _doc.Extension;
         }
 
+        // highlight mode: create a separate 3D sketch for every filter stage.
+        // Each sketch contains the edges that survive that stage, so the
+        // candidate set can be inspected without relying on transient selection.
+        public void HighlightExternalCandidates(ModuleParams prm)
+        {
+            string[] bodyNames = new[] { "TOP-R", "BOT-R", "BOT-L", "TOP-L" };
+            foreach (var name in bodyNames)
+            {
+                Body2 body = null;
+                try
+                {
+                    body = ((object[])((PartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                        .Cast<Body2>().FirstOrDefault(b => b.Name == name);
+                }
+                catch { /* not a part doc with named bodies */ }
+                if (body == null) { Log.Error($"Body '{name}' not found."); continue; }
+                var edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
+
+                var step0 = edges;
+                var step1 = edges.Where(IsXParallelEdge).ToList();
+                var step2 = step1.Where(HasPlaneAndCylinder).ToList();
+                var step3 = ApplyInnerEndpointRule(step2);
+                var step4 = step3.Where(HasAcutePlaneCylinderCorner).ToList();
+                var external = step4.Where(e => ClassifyCornerEdge(e) == 2).ToList();
+                var internalE = step4.Where(e => ClassifyCornerEdge(e) == 3).ToList();
+
+                Log.Info($"{name}: step0={step0.Count} step1={step1.Count} step2={step2.Count} " +
+                         $"step3={step3.Count} step4={step4.Count} external={external.Count} internal={internalE.Count}");
+
+                DrawEdgeSet($"step0_allEdges_{name}", step0);
+                DrawEdgeSet($"step1_xParallel_{name}", step1);
+                DrawEdgeSet($"step2_planeCylinder_{name}", step2);
+                DrawEdgeSet($"step3_innerEndpoint_{name}", step3);
+                DrawEdgeSet($"step4_acuteCorner_{name}", step4);
+                DrawEdgeSet($"step5_external_{name}", external);
+                DrawEdgeSet($"step5_internal_{name}", internalE);
+            }
+            _doc.ViewZoomtofit2();
+        }
+
+        static bool IsXParallelEdge(Edge edge)
+        {
+            return TryGetXEdge(edge, out _, out _);
+        }
+
+        static bool HasPlaneAndCylinder(Edge edge)
+        {
+            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
+            if (adjacent == null || adjacent.Length != 2) return false;
+            var surfaces = adjacent.Cast<Face2>().Select(f => (Surface)f.GetSurface()).ToArray();
+            return surfaces.Count(s => s.IsPlane()) == 1 && surfaces.Count(s => s.IsCylinder()) == 1;
+        }
+
+        static bool PlaneParallelToXY(Edge edge)
+        {
+            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
+            if (adjacent == null || adjacent.Length != 2) return false;
+            var faces = adjacent.Cast<Face2>().ToArray();
+            var plane = faces.Select(f => (Surface)f.GetSurface()).FirstOrDefault(s => s.IsPlane());
+            if (plane == null) return false;
+            var normal = (double[])faces.First(f => ((Surface)f.GetSurface()).IsPlane()).Normal;
+            return Math.Abs(normal[0]) < 0.0001 && Math.Abs(normal[1]) < 0.0001 &&
+                   Math.Abs(Math.Abs(normal[2]) - 1.0) < 0.0001;
+        }
+
+        static List<Edge> ApplyInnerEndpointRule(List<Edge> candidates)
+        {
+            // Inner-ness is local to a collinear run of edges. Compare only
+            // X-parallel candidates with the same y and z; an edge is rejected
+            // when another edge in that run reaches closer to x = 0.
+            var result = new List<Edge>();
+            foreach (var edge in candidates)
+            {
+                if (!TryGetXEdge(edge, out var p0, out var p1)) continue;
+                double inner = Math.Min(Math.Abs(p0[0]), Math.Abs(p1[0]));
+                bool moreInnerCollinear = candidates.Any(other =>
+                {
+                    if (ReferenceEquals(edge, other) || !TryGetXEdge(other, out var q0, out var q1)) return false;
+                    const double tol = 1e-7;
+                    if (Math.Abs(q0[1] - p0[1]) > tol || Math.Abs(q0[2] - p0[2]) > tol) return false;
+                    double otherInner = Math.Min(Math.Abs(q0[0]), Math.Abs(q1[0]));
+                    return otherInner < inner - tol;
+                });
+                if (!moreInnerCollinear) result.Add(edge);
+            }
+            return result;
+        }
+
+        static bool HasAcutePlaneCylinderCorner(Edge edge)
+        {
+            return ClassifyCornerEdge(edge) != 0;
+        }
+
+        // 0 = not a plane/cyl X-parallel corner or smoothly tangent; 1 = sharp
+        // corner (unclassified); 2 = external; 3 = internal.
+        static int ClassifyCornerEdge(Edge edge)
+        {
+            if (!TryGetXEdge(edge, out var p0, out var p1)) return 0;
+            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
+            if (adjacent == null || adjacent.Length != 2) return 0;
+            var faces = adjacent.Cast<Face2>().ToArray();
+            var surfaces = faces.Select(f => (Surface)f.GetSurface()).ToArray();
+            if (surfaces.Count(s => s.IsPlane()) != 1 || surfaces.Count(s => s.IsCylinder()) != 1)
+                return 0;
+            int pi = surfaces[0].IsPlane() ? 0 : 1;
+            int ci = 1 - pi;
+            var planeNormal = (double[])faces[pi].Normal;
+            if (Math.Abs(planeNormal[0]) > 0.0001 || Math.Abs(planeNormal[1]) > 0.0001 ||
+                Math.Abs(Math.Abs(planeNormal[2]) - 1.0) > 0.0001) return 0;
+            var n = new[] { planeNormal[0], planeNormal[1], planeNormal[2] };
+
+            // Cylinder axis and radial direction at the edge midpoint.
+            var cylParamsObj = (double[])surfaces[ci].CylinderParams;
+            // CylinderParams: [0..2] axis vector, [3..5] axis point, [6] radius.
+            var axisDir = new[] { cylParamsObj[0], cylParamsObj[1], cylParamsObj[2] };
+            var axisLoc = new[] { cylParamsObj[3], cylParamsObj[4], cylParamsObj[5] };
+            var m = new[] { (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2 };
+            double t = (m[0] - axisLoc[0]) * axisDir[0] + (m[1] - axisLoc[1]) * axisDir[1] + (m[2] - axisLoc[2]) * axisDir[2];
+            var c = new[] { axisLoc[0] + axisDir[0] * t, axisLoc[1] + axisDir[1] * t, axisLoc[2] + axisDir[2] * t };
+            var r = new[] { m[0] - c[0], m[1] - c[1], m[2] - c[2] };
+            double rLen = Math.Sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+            if (rLen < 1e-12) return 0;
+            r[0] /= rLen; r[1] /= rLen; r[2] /= rLen;
+
+            // Evaluate the cylinder normal at the edge midpoint. The radial
+            // direction alone is not sufficient: the face may be trimmed or
+            // reversed, and the normal must be evaluated at the actual edge.
+            var uv = (double[])surfaces[ci].ReverseEvaluate(m[0], m[1], m[2]);
+            var eval = (double[])surfaces[ci].Evaluate(uv[0], uv[1], 1, 1);
+            // Evaluate returns point, first derivatives, and second derivatives;
+            // the first two derivative vectors are at indices 3..5 and 6..8.
+            var du = new[] { eval[3], eval[4], eval[5] };
+            var dv = new[] { eval[6], eval[7], eval[8] };
+            var cylNormal = new[]
+            {
+                du[1] * dv[2] - du[2] * dv[1],
+                du[2] * dv[0] - du[0] * dv[2],
+                du[0] * dv[1] - du[1] * dv[0]
+            };
+            double normalLength = Math.Sqrt(cylNormal[0] * cylNormal[0] + cylNormal[1] * cylNormal[1] + cylNormal[2] * cylNormal[2]);
+            if (normalLength < 1e-12) return 0;
+            cylNormal[0] /= normalLength;
+            cylNormal[1] /= normalLength;
+            cylNormal[2] /= normalLength;
+            if (!faces[ci].FaceInSurfaceSense())
+            {
+                cylNormal[0] = -cylNormal[0];
+                cylNormal[1] = -cylNormal[1];
+                cylNormal[2] = -cylNormal[2];
+            }
+
+            // First classify by the actual surface normals at the contact.
+            // Non-parallel normals are a transversal G0 corner (internal).
+            double normalDot = Dot(n, cylNormal);
+            if (Math.Abs(normalDot) < 0.999) return 3;
+
+            // For tangent contact, compare the oriented profile tangents on
+            // the two sides of the contact in the YZ section. The shared
+            // X-edge tangent itself is not useful: it is parallel for every
+            // candidate. The cylinder profile tangent is axis x radial; the
+            // plane profile tangent is the in-plane YZ direction.
+            var axis = Normalize(axisDir);
+            var radial = Normalize(r);
+            var cylinderProfileTangent = Normalize(Cross(axis, radial));
+            var planeProfileTangent = Normalize(Cross(n, new[] { 1.0, 0.0, 0.0 }));
+            double profileDot = Dot(cylinderProfileTangent, planeProfileTangent);
+
+            // Same-direction profile travel is G1 and must be eliminated.
+            // Reversed profile travel is a tangent cusp and is external.
+            if (profileDot > 0.999) return 0;
+            if (profileDot < -0.999) return 2;
+            return 3;
+        }
+
+        static double[] Negate(double[] v)
+        {
+            return new[] { -v[0], -v[1], -v[2] };
+        }
+
+        static double[] Cross(double[] a, double[] b)
+        {
+            return new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+        }
+
+        static double Dot(double[] a, double[] b)
+        {
+            return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        }
+
+        static double[] Normalize(double[] v)
+        {
+            double length = Math.Sqrt(Dot(v, v));
+            return length < 1e-12 ? new[] { 0.0, 0.0, 0.0 } : new[] { v[0] / length, v[1] / length, v[2] / length };
+        }
+
+        void DrawEdgeSet(string sketchName, List<Edge> edges)
+        {
+            // Snapshot coordinates before entering a sketch. Creating sketch
+            // geometry can invalidate the body's COM edge pointers.
+            var lines = new List<(double[] p0, double[] p1)>();
+            foreach (var e in edges)
+                if (TryGetXEdge(e, out var p0, out var p1))
+                    lines.Add((p0, p1));
+
+            _sm.Insert3DSketch(true);
+            foreach (var line in lines)
+                _sm.CreateLine(line.p0[0], line.p0[1], line.p0[2],
+                               line.p1[0], line.p1[1], line.p1[2]);
+            var sk = _sm.ActiveSketch;
+            var feature = sk == null ? null : (Feature)((dynamic)sk);
+            _sm.Insert3DSketch(true);
+            if (feature != null)
+            {
+                feature.Name = sketchName;
+                _doc.ClearSelection2(true);
+                feature.Select2(false, 0);
+                _doc.BlankSketch();
+                _doc.ClearSelection2(true);
+                Log.Info($"  drew {lines.Count} lines in hidden sketch '{sketchName}'");
+            }
+            else Log.Info($"  could not name sketch for {sketchName} ({lines.Count} lines drawn)");
+        }
+
+        static string Arg(ModuleParams prm, string name) => null; // TODO: wire CLI args through if needed
+
         public static ModelDoc2 NewPart(SldWorks app)
         {
             string template = app.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
@@ -714,14 +939,18 @@ namespace DiskInsertTool
 
                 Feature BuildInletBosses(InsertGeometry g)
                         {
-                    // Reference Boss-Extrude1 - inlet bosses: one shared feature,
-                    // 3.5 mm blind in direction 1 and Through Next in direction 2.
-                    var targets = new[]
-                    {
-                        new { Position = 12, Center = InletCenter(12), Body = NamedBody("BOT-L") },
-                        new { Position = 11, Center = InletCenter(11), Body = NamedBody("TOP-R") },
-                        new { Position = 13, Center = InletCenter(13), Body = NamedBody("TOP-R") }
-                    };
+                            // Reference Boss-Extrude1 - inlet bosses: one shared feature,
+                            // 3.5 mm blind in direction 1 and Through Next in direction 2.
+                            // The reference sketch normal points -Z, so its blind
+                            // direction 1 extrudes downward to z=-9.7. Our Front-Plane
+                            // sketch has normal +Z, so reverse both directions: blind
+                            // 3.5 mm goes down and Through Next goes up into the body.
+                            var targets = new[]
+                            {
+                                new { Position = 12, Center = InletCenter(12), Body = NamedBody("BOT-L") },
+                                new { Position = 11, Center = InletCenter(11), Body = NamedBody("TOP-R") },
+                                new { Position = 13, Center = InletCenter(13), Body = NamedBody("TOP-R") }
+                            };
                             SelectPlane("Front Plane");
                             _sm.InsertSketch(true);
                             _sm.AddToDB = true;
@@ -735,12 +964,14 @@ namespace DiskInsertTool
                     feature.Name = "Sketch12";
                             _sm.InsertSketch(true);
                             _doc.ClearSelection2(true);
-                    if (!feature.Select2(false, 0))
-                        throw new InvalidOperationException("Could not select inlet-boss sketch.");
-                    foreach (var target in targets.Distinct())
-                        _ext.SelectByID2(target.Body.Name, "SOLIDBODY", 0, 0, 0, true, 0, null, 0);
+                            if (!feature.Select2(false, 0))
+                                throw new InvalidOperationException("Could not select inlet-boss sketch.");
+                            Log.Info("Boss sketch transform: " + SketchTransformText(_sm.ActiveSketch));
+                    var scopedBodies = targets.Select(t => t.Body).Distinct().ToList();
+                    foreach (var body in scopedBodies)
+                        _ext.SelectByID2(body.Name, "SOLIDBODY", 0, 0, 0, true, 0, null, 0);
                     var f = _fm.FeatureExtrusion3(
-                        true, true, false,
+                        true, true, true,
                                 (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondThroughNext,
                                 3.5 * MM, 0,
                                 false, false, false, false, 0, 0,
@@ -755,12 +986,14 @@ namespace DiskInsertTool
                     scope.AutoSelect = false;
                     scope.Merge = true;
                     scope.BothDirections = true;
-                    scope.ReverseDirection = false;
-                    scope.FeatureScopeBodies = targets.Select(t => t.Body).Distinct().ToArray();
+                    scope.ReverseDirection = true;
+                    scope.SetEndCondition(false, (int)swEndConditions_e.swEndCondThroughNext);
+                    scope.FeatureScopeBodies = scopedBodies.ToArray();
                     scope.ReleaseSelectionAccess();
                     if (!f.ModifyDefinition(scope, _doc, null))
                         throw new InvalidOperationException("Could not set inlet-boss feature scope.");
                     _doc.EditRebuild3();
+                    Log.Definition("inlet boss", (Feature)f);
                     Rename(f, "Boss-Extrude1 - inlet bosses");
                     foreach (var line in SwSession.DescribeBodies(_doc)) Log.Info("post-boss " + line.Trim());
                             return f;
@@ -768,16 +1001,20 @@ namespace DiskInsertTool
 
                         Feature BuildInletHoles(InsertGeometry g)
                         {
-                            // Reference Cut-Extrude7: Through Next from the boss-end
-                            // sketch plane, not a blind cut through the channel walls.
+                            // Hole must run from one circular boss face to the opposite
+                            // circular face only: 3.5 + (boss depth into the body).
+                            // The boss blind segment is 3.5 mm below z=-6.2 (to z=-9.7);
+                            // the ThroughNext segment runs up to the first wall face, at
+                            // most to z=-6.2. A blind cut from z=-9.7 up to z=-6.2 with
+                            // a margin removes exactly the boss cylinder without
+                            // touching the far wall, reproducing ThroughNext reliably.
                             var targets = new[]
                             {
                                 new { Position = 12, Center = InletCenter(12), Body = NamedBody("BOT-L") },
                                 new { Position = 11, Center = InletCenter(11), Body = NamedBody("TOP-R") },
                                 new { Position = 13, Center = InletCenter(13), Body = NamedBody("TOP-R") }
                             };
-                            // Bodies are reclassified after the boss feature: BOT-L and
-                            // TOP-R now extend to Z=-9.7; BOT-R and TOP-L do not.
+                            const double depth = 3.51; // 3.5 mm boss + 0.01 to break through
                             SelectPlane("Front Plane");
                             _sm.InsertSketch(true);
                             _sm.AddToDB = true;
@@ -795,8 +1032,12 @@ namespace DiskInsertTool
                             _sm.InsertSketch(true);
                             _doc.ClearSelection2(true);
                             if (!feature.Select2(false, 0)) throw new InvalidOperationException("Could not select inlet-hole sketch.");
-                            // Keep only the sketch selected while creating the cut. Body
-                            // scope is assigned explicitly through the feature definition.
+                            // Blind cut from the -Z-most boss face (start offset 9.7
+                            // below the Front Plane) going +Z only: through the boss
+                            // cylinder and the first wall. NEVER through-all — the cut
+                            // must stop at the far face of the boss. Direction and end
+                            // condition are fixed in the definition below because the
+                            // creation call locks direction 1 to -Z.
                             var f = _fm.FeatureCut4(
                                 false, false, false,
                                 (int)swEndConditions_e.swEndCondThroughAllBoth, (int)swEndConditions_e.swEndCondThroughAll,
@@ -807,6 +1048,8 @@ namespace DiskInsertTool
                                 (int)swStartConditions_e.swStartOffset, 9.7 * MM, true, false);
                             _doc.ClearSelection2(true);
                             if (f == null) throw new InvalidOperationException("Inlet-hole cut returned null.");
+                            // Step 1: set the body scope exactly as in the reference and
+                            // as was done successfully for the boss feature.
                             var scope = (ExtrudeFeatureData2)f.GetDefinition();
                             scope.AccessSelections(_doc, null);
                             scope.FeatureScope = true;
@@ -814,9 +1057,28 @@ namespace DiskInsertTool
                             scope.FeatureScopeBodies = targets.Select(t => t.Body).ToArray();
                             scope.ReleaseSelectionAccess();
                             if (!f.ModifyDefinition(scope, _doc, null))
-                                throw new InvalidOperationException("Could not set inlet-hole feature scope.");
+                                throw new InvalidOperationException("Could not set inlet-hole feature scope (body scope).");
                             _doc.EditRebuild3();
-                            Log.Info("Inlet holes: Through Next at BOT-L position 12 and TOP-R positions 11 and 13.");
+                            // Step 2: cut direction 1 = Up To Next (+Z): starts at the
+                            // -Z-most circular boss face (start offset 9.7 below Front
+                            // Plane) and ends at the next face — the opposite circular
+                            // face of the cylindrical boss. Only one wall is cut.
+                            var dir = (ExtrudeFeatureData2)f.GetDefinition();
+                            dir.AccessSelections(_doc, null);
+                            dir.BothDirections = false;
+                            dir.ReverseDirection = true;
+                            dir.SetEndCondition(true, (int)swEndConditions_e.swEndCondUpToNext);
+                            dir.ReleaseSelectionAccess();
+                            if (!f.ModifyDefinition(dir, _doc, null))
+                                throw new InvalidOperationException("Could not set inlet-hole cut direction/depth.");
+                            _doc.EditRebuild3();
+                            var holeDefinition = (ExtrudeFeatureData2)f.GetDefinition();
+                            holeDefinition.AccessSelections(_doc, null);
+                            Log.Info($"Generated inlet-hole definition: end1={(swEndConditions_e)holeDefinition.GetEndCondition(true)} " +
+                                     $"depth={holeDefinition.GetDepth(true) * 1000:0.###} both={holeDefinition.BothDirections} " +
+                                     $"reverse={holeDefinition.ReverseDirection} scopeBodies={holeDefinition.GetFeatureScopeBodiesCount()}");
+                            holeDefinition.ReleaseSelectionAccess();
+                            Log.Info("Inlet holes: Up To Next +Z from the -Z-most circular boss face (one wall only).");
                             return f;
                         }
 
@@ -845,7 +1107,7 @@ namespace DiskInsertTool
                                                         Log.Info($"Inlet-clearance scope: {string.Join(", ", clearanceBodies.Select(b => b.Name))}");
                             var f = _fm.FeatureCut4(
                                 false, false, false,
-                                (int)swEndConditions_e.swEndCondThroughNext, (int)swEndConditions_e.swEndCondBlind,
+                                (int)swEndConditions_e.swEndCondThroughAllBoth, (int)swEndConditions_e.swEndCondThroughAll,
                                 0, 0,
                                 false, false, false, false, 0, 0,
                                 false, false, false, false,
@@ -863,6 +1125,18 @@ namespace DiskInsertTool
                                 throw new InvalidOperationException("Could not set inlet-clearance feature scope.");
                             _doc.EditRebuild3();
                             return f;
+                        }
+
+                        static string SketchTransformText(Sketch sketch)
+                        {
+                            if (sketch == null) return "(no active sketch)";
+                            var t = (MathTransform)sketch.ModelToSketchTransform;
+                            if (t == null) return "(no transform)";
+                            var d = (double[])t.ArrayData;
+                            // ModelToSketch maps model->sketch; the sketch normal in model
+                            // space is the third ROW of the inverse. Show the raw 4x4 for diagnosis.
+                            return $"m=({d[0]:0.##},{d[1]:0.##},{d[2]:0.##}) ({d[4]:0.##},{d[5]:0.##},{d[6]:0.##}) " +
+                                   $"({d[8]:0.##},{d[9]:0.##},{d[10]:0.##}) t=({d[12] * 1000:0.###},{d[13] * 1000:0.###},{d[14] * 1000:0.###})";
                         }
 
                         static (double x, double y) InletCenter(int position)
@@ -898,14 +1172,36 @@ namespace DiskInsertTool
                                 var edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
                                 Log.Info($"{recipe.Name}: body={body.Name}, edges={edges.Count}, z={recipe.Z}");
 
-                                var external = edges.Where(e => IsExternalCornerEdge(e, recipe.Z)).ToList();
+                                var external = edges.Where(e => IsExternalCornerEdge(e, recipe.Z) &&
+                                    RayToX0Clear(body, e)).ToList();
                                 Log.Info($"{recipe.External}: {recipe.Name}, external X-parallel edges={external.Count}");
+                                // Snapshot external edge midpoints BEFORE filleting: the
+                                // fillet feature invalidates (disconnects) these Edge COM
+                                // objects, so the internal-edge pass must match against
+                                // managed point data, not stale Edge references.
+                                var externalMids = external
+                                    .Select(XEdgeMidpoint)
+                                    .Where(m => m != null)
+                                    .Select(m => new { y = m[1] * 1000, z = m[2] * 1000 })
+                                    .ToList();
                                 CreateFillet(external, g.ExternalFilletRadius, recipe.External, recipe.Name);
 
                                 body = NamedBody(recipe.Name);
                                 edges = ((object[])body.GetEdges()).Cast<Edge>().ToList();
-                                var internalEdges = edges.Where(e => IsInternalCornerEdge(e, recipe.Z) &&
-                                    external.Any(x => EdgeDistanceMm(e, x) <= g.BendRadius + 0.05)).ToList();
+                                var internalEdges = edges.Where(e =>
+                                {
+                                    var m = XEdgeMidpoint(e);
+                                    if (m == null) return false;
+                                    double y = m[1] * 1000, z = m[2] * 1000;
+                                    if (!IsInternalCornerEdge(e)) return false;
+                                    // Necessary condition: within corrugation_fillet_radius
+                                    // (Y/Z only) of a recorded external edge midpoint.
+                                    return externalMids.Any(x =>
+                                    {
+                                        double dy = y - x.y, dz = z - x.z;
+                                        return Math.Sqrt(dy * dy + dz * dz) <= g.BendRadius + 0.05;
+                                    });
+                                }).ToList();
                                 Log.Info($"{recipe.Internal}: {recipe.Name}, internal X-parallel edges={internalEdges.Count}");
                                 CreateFillet(internalEdges, g.InternalFilletRadius, recipe.Internal, recipe.Name);
 
@@ -943,6 +1239,58 @@ namespace DiskInsertTool
                                     Log.Info($"{name} edge: ({p0[0] * 1000:0.###},{p0[1] * 1000:0.###},{p0[2] * 1000:0.###}) -> " +
                                              $"({p1[0] * 1000:0.###},{p1[1] * 1000:0.###},{p1[2] * 1000:0.###})");
                             }
+                            var fillet = TryFillet(edges, radius);
+                            if (fillet == null)
+                            {
+                                // Generated topology can contain extra candidate edges
+                                // (tangent-conflicting segments) that abort the whole
+                                // feature. Trial-fillet each edge alone, delete each
+                                // trial, and keep only viable edges for the final feature.
+                                Log.Info($"{name}: combined fillet failed; probing {edges.Count} edges individually.");
+                                // Snapshot coordinates first: each trial fillet rebuilds
+                                // the body and disconnects all cached Edge pointers.
+                                var candidates = new List<(double xmin, double xmax, double y, double z)>();
+                                foreach (var edge in edges)
+                                {
+                                    if (TryGetXEdge(edge, out var c0, out var c1))
+                                        candidates.Add((Math.Min(c0[0], c1[0]) * 1000, Math.Max(c0[0], c1[0]) * 1000,
+                                                        c0[1] * 1000, c0[2] * 1000));
+                                }
+                                var viable = new List<(double xmin, double xmax, double y, double z)>();
+                                foreach (var cand in candidates)
+                                {
+                                    // Re-fetch a fresh edge pointer for this coordinate set.
+                                    var probeList = ((object[])NamedBody(bodyName).GetEdges()).Cast<Edge>().ToList();
+                                    Edge target = null;
+                                    foreach (var e in probeList)
+                                    {
+                                        if (MatchesXCoord(e, cand))
+                                        { target = e; break; }
+                                    }
+                                    if (target == null) continue;
+                                    var trial = TryFillet(new List<Edge> { target }, radius);
+                                    if (trial == null) continue;
+                                    viable.Add(cand);
+                                    Log.Info($"{name}: edge viable (y={cand.y:0.###}, z={cand.z:0.###}).");
+                                    _doc.ClearSelection2(true);
+                                    ((Entity)trial).Select4(false, SelData(0));
+                                    if (!_doc.DeleteSelection(false)) Log.Info($"{name}: could not delete probe fillet.");
+                                    _doc.EditRebuild3();
+                                }
+                                if (viable.Count == 0) throw new InvalidOperationException($"Fillet {name} failed for {bodyName}.");
+                                // Re-fetch edges fresh and match by full extent coords.
+                                var fresh = ((object[])NamedBody(bodyName).GetEdges()).Cast<Edge>().ToList();
+                                var final = fresh.Where(e => viable.Any(v => MatchesXCoord(e, v))).ToList();
+                                Log.Info($"{name}: rebuilding fillet with {final.Count}/{edges.Count} viable edges.");
+                                fillet = TryFillet(final, radius);
+                                if (fillet == null) throw new InvalidOperationException($"Fillet {name} failed for {bodyName} (viable set).");
+                            }
+                            _doc.ClearSelection2(true);
+                            Rename(fillet, name);
+                        }
+
+                        Feature TryFillet(List<Edge> edges, double radius)
+                        {
                             _doc.ClearSelection2(true);
                             foreach (var edge in edges) ((Entity)edge).Select4(true, SelData(0));
                             double[] radii = { radius * MM };
@@ -951,8 +1299,49 @@ namespace DiskInsertTool
                             var fillet = _fm.IFeatureFillet(0, radius * MM, 0, 0, 1,
                                 ref radii[0], 0, ref setbacks[0], 0, ref pointRadii[0]);
                             _doc.ClearSelection2(true);
-                            if (fillet == null) throw new InvalidOperationException($"Fillet {name} failed for {bodyName}.");
-                            Rename(fillet, name);
+                            return fillet;
+                        }
+
+                        static bool MatchesXCoord(Edge edge, (double xmin, double xmax, double y, double z) coord)
+                        {
+                            if (!TryGetXEdge(edge, out var a0, out var a1)) return false;
+                            return Math.Abs(Math.Min(a0[0], a1[0]) * 1000 - coord.xmin) < 0.01 &&
+                                   Math.Abs(Math.Max(a0[0], a1[0]) * 1000 - coord.xmax) < 0.01 &&
+                                   Math.Abs(a0[1] * 1000 - coord.y) < 0.01 &&
+                                   Math.Abs(a0[2] * 1000 - coord.z) < 0.01;
+                        }
+
+                        // Step 3 heuristic. For a candidate edge:
+                        //   3a: inner_endpoint = endpoint with the smallest |x|.
+                        //   3b: is_really_inner_check_line = segment from inner_endpoint
+                        //       to (x=0, y=inner.y, z=inner.z).
+                        //   3c: if that segment intersects or touches the body at ANY
+                        //       point other than inner_endpoint itself, disqualify.
+                        // Works for both sides: the smallest-|x| endpoint is closest to
+                        // the part center, and the ray always travels toward x = 0.
+                        bool RayToX0Clear(Body2 body, Edge edge)
+                        {
+                            if (!TryGetXEdge(edge, out var p0, out var p1)) return false;
+                            var inner = Math.Abs(p0[0]) <= Math.Abs(p1[0]) ? p0 : p1;
+                            const double tol = 0.00005; // ~0.05 um on-face tolerance
+                            const double startEps = 0.0001; // skip a hair past the endpoint
+                            var faces = ((object[])body.GetFaces()).Cast<Face2>()
+                                .Select(f => (Surface)f.GetSurface()).ToList();
+                            int samples = 400;
+                            for (int i = 1; i <= samples; i++)
+                            {
+                                double frac = (double)i / samples;
+                                double px = inner[0] * (1.0 - frac);
+                                if (Math.Abs(px - inner[0]) < startEps) continue;
+                                foreach (var s in faces)
+                                {
+                                    var cp = (double[])s.GetClosestPointOn(px, inner[1], inner[2]);
+                                    if (cp == null) continue;
+                                    double dx = cp[0] - px, dy = cp[1] - inner[1], dz = cp[2] - inner[2];
+                                    if (dx * dx + dy * dy + dz * dz < tol * tol) return false;
+                                }
+                            }
+                            return true;
                         }
 
                         static bool TryGetXEdge(Edge edge, out double[] p0, out double[] p1)
@@ -986,14 +1375,15 @@ namespace DiskInsertTool
                                                 Math.Abs(planeNormal[1]) < 0.0001 &&
                                                 Math.Abs(Math.Abs(planeNormal[2]) - 1.0) < 0.0001;
                             if (!parallelToXY) return false;
-                            double y = p0[1] * 1000;
-                            double z = p0[2] * 1000;
-                            if (bodyMinZ < -8)
-                                return Math.Abs(z - 0.1) < 0.05 && Math.Abs(y - 177.45) < 0.05 &&
-                                       Math.Abs(Math.Min(p0[0], p1[0]) * 1000 - 374) < 0.05 &&
-                                       Math.Abs(Math.Max(p0[0], p1[0]) * 1000 - 378) < 0.05;
-                            return Math.Abs(z + 6.2) < 0.05 &&
-                                   (Math.Abs(y - 194.833) < 0.05 || Math.Abs(y - 222.359) < 0.05);
+                            // (Step 3 — the per-body ray-to-x0 emptiness check — is
+                            // applied by the caller, which needs the body reference.)
+                            return true;
+                        }
+
+                        static double[] XEdgeMidpoint(Edge edge)
+                        {
+                            if (!TryGetXEdge(edge, out var p0, out var p1)) return null;
+                            return new[] { (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2 };
                         }
 
                         static double EdgeDistanceMm(Edge first, Edge second)
@@ -1004,7 +1394,7 @@ namespace DiskInsertTool
                             double dz = (a0[2] + a1[2] - b0[2] - b1[2]) * 500.0;
                             return Math.Sqrt(dy * dy + dz * dz);
                         }
-                        static bool IsInternalCornerEdge(Edge edge, double bodyMinZ)
+                        static bool IsInternalCornerEdge(Edge edge)
                         {
                             if (!TryGetXEdge(edge, out var p0, out var p1)) return false;
                             var adjacent = edge.GetTwoAdjacentFaces2() as object[];
@@ -1017,15 +1407,7 @@ namespace DiskInsertTool
                             var normal = (double[])faces[planeIndex].Normal;
                             if (Math.Abs(normal[0]) > 0.0001 || Math.Abs(normal[1]) > 0.0001 ||
                                 Math.Abs(Math.Abs(normal[2]) - 1.0) > 0.0001) return false;
-                            double y = p0[1] * 1000;
-                            double z = p0[2] * 1000;
-                            // Internal channel corners are the corresponding X-parallel
-                            // edges on the inside of the shell, not the joining-plate rim.
-                            bool channelY = (y > 170.262 + 0.05 && y < 246.762 - 0.05) ||
-                                            Math.Abs(y - 171.062) < 0.05 || Math.Abs(y - 245.962) < 0.05;
-                            bool channelZ = Math.Abs(z + 5.4) < 0.05 || Math.Abs(z + 1.0) < 0.05 ||
-                                            Math.Abs(z + 0.7) < 0.05 || Math.Abs(z + 5.1) < 0.05;
-                            return channelY && channelZ;
+                            return true;
                         }
 
                         static List<Edge> LeadingContourEdges(Body2 body, List<Edge> edges, int side)
