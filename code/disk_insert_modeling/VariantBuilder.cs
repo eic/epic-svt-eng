@@ -112,6 +112,7 @@ namespace DiskInsertTool
         // candidate set can be inspected without relying on transient selection.
         public void HighlightExternalCandidates(ModuleParams prm)
         {
+            RemoveDiagnosticSketches();
             string[] bodyNames = new[] { "TOP-R", "BOT-R", "BOT-L", "TOP-L" };
             foreach (var name in bodyNames)
             {
@@ -130,6 +131,12 @@ namespace DiskInsertTool
                 var step2 = step1.Where(HasPlaneAndCylinder).ToList();
                 var step3 = ApplyInnerEndpointRule(step2);
                 var classifications = step3.ToDictionary(e => e, e => ClassifyCornerEdge(e));
+                foreach (var e in step3)
+                {
+                    if (!TryGetXEdge(e, out var p0, out var p1)) continue;
+                    Log.Info($"  CLASS {classifications[e]} ({p0[0] * 1000:0.###},{p0[1] * 1000:0.###},{p0[2] * 1000:0.###}) -> " +
+                             $"({p1[0] * 1000:0.###},{p1[1] * 1000:0.###},{p1[2] * 1000:0.###}) {DescribeClassification(e)}");
+                }
                 var step4 = step3.Where(e => classifications[e] != 0).ToList();
                 var external = step4.Where(e => classifications[e] == 2).ToList();
                 var internalE = step4.Where(e => classifications[e] == 3).ToList();
@@ -224,8 +231,9 @@ namespace DiskInsertTool
                 Math.Abs(Math.Abs(n[2]) - 1.0) > 0.0001) return 0;
 
             var cp = (double[])surfaces[ci].CylinderParams;
-            var axis = Normalize(new[] { cp[0], cp[1], cp[2] });
-            var axisPoint = new[] { cp[3], cp[4], cp[5] };
+            // SolidWorks CylinderParams is axis point, axis direction, radius.
+            var axisPoint = new[] { cp[0], cp[1], cp[2] };
+            var axis = Normalize(new[] { cp[3], cp[4], cp[5] });
             var m = new[] { (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2 };
             double along = Dot(Subtract(m, axisPoint), axis);
             var center = Add(axisPoint, Scale(axis, along));
@@ -248,6 +256,33 @@ namespace DiskInsertTool
             double arcSide = m[1] - arcFarY.Value;
             double planeSide = m[1] - planeFarY.Value;
             return arcSide * planeSide > 0 ? 2 : 0;
+        }
+
+        static string DescribeClassification(Edge edge)
+        {
+            if (!TryGetXEdge(edge, out var p0, out var p1)) return "no endpoints";
+            var adjacent = edge.GetTwoAdjacentFaces2() as object[];
+            if (adjacent == null || adjacent.Length != 2) return "not two faces";
+            var faces = adjacent.Cast<Face2>().ToArray();
+            var surfaces = faces.Select(f => (Surface)f.GetSurface()).ToArray();
+            int pi = surfaces[0].IsPlane() ? 0 : 1;
+            int ci = 1 - pi;
+            var n = Normalize((double[])faces[pi].Normal);
+            var cp = (double[])surfaces[ci].CylinderParams;
+            // SolidWorks CylinderParams is axis point, axis direction, radius.
+            var axisPoint = new[] { cp[0], cp[1], cp[2] };
+            var axis = Normalize(new[] { cp[3], cp[4], cp[5] });
+            var m = new[] { (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2 };
+            var center = Add(axisPoint, Scale(axis, Dot(Subtract(m, axisPoint), axis)));
+            var radial = Normalize(Subtract(m, center));
+            var cylinderNormal = faces[ci].FaceInSurfaceSense() ? radial : Negate(radial);
+            double normalDot = Dot(n, cylinderNormal);
+            if (Math.Abs(normalDot) < 0.999) return $"G0 normalDot={normalDot:0.######}";
+            var cylinderTangent = Normalize(Cross(axis, radial));
+            var planeTangent = Normalize(Cross(n, new[] { 1.0, 0.0, 0.0 }));
+            double? ay = ProfileFarEndpointY(faces[ci], m, cylinderTangent);
+            double? ly = ProfileFarEndpointY(faces[pi], m, planeTangent);
+            return $"tangent normalDot={normalDot:0.######} Py={m[1] * 1000:0.###} Ay={(ay.HasValue ? ay.Value * 1000 : 0):0.###} Ly={(ly.HasValue ? ly.Value * 1000 : 0):0.###}";
         }
 
         static double? ProfileFarEndpointY(Face2 face, double[] contact, double[] tangent)
@@ -306,6 +341,29 @@ namespace DiskInsertTool
                 if (TryGetXEdge(e, out var p0, out var p1))
                     lines.Add((p0, p1));
             return lines;
+        }
+
+        void RemoveDiagnosticSketches()
+        {
+            var prefixes = new[] { "step0_", "step1_", "step2_", "step3_", "step4_", "step5_" };
+            var features = new List<Feature>();
+            var feature = (Feature)_doc.FirstFeature();
+            while (feature != null)
+            {
+                if (feature.GetTypeName2() == "3DProfileFeature" &&
+                    prefixes.Any(p => feature.Name.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                    features.Add(feature);
+                feature = (Feature)feature.GetNextFeature();
+            }
+            foreach (var old in features)
+            {
+                _doc.ClearSelection2(true);
+                old.Select2(false, 0);
+                _doc.DeleteSelection(false);
+            }
+            _doc.ClearSelection2(true);
+            _doc.EditRebuild3();
+            Log.Info($"Removed {features.Count} old diagnostic sketches.");
         }
 
         void DrawEdgeSet(string sketchName, List<(double[] p0, double[] p1)> lines)
