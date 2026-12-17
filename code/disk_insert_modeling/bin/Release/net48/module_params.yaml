@@ -35,7 +35,7 @@ save_every_n_builds: 5
 # to instead have the program just make 3D sketches illustrating the selections that
 # would be used for the actual features.
 should_only_visualize_finishing_fillets: false
-should_only_visualize_glue_joint_chamfers: true
+should_only_visualize_glue_joint_chamfers: false
 
 # Partially pre-built solidworks part files for testing finishing fillet and chamfer construction
 # The booleans below control whether to use these or not.

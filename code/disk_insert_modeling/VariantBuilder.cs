@@ -193,13 +193,41 @@ namespace DiskInsertTool
         void CreateGlueJointChamfer(List<Edge> edges, ModuleParams prm, string bodyName)
         {
             if (edges.Count == 0) throw new InvalidOperationException($"No glue-joint chamfer edges found for {bodyName}.");
+
+            // Create the feature, then set both the chamfer type and the
+            // distance-distance toggle in its definition. Setting only
+            // EqualDistance leaves Type in angle-distance mode.
             _doc.ClearSelection2(true);
             foreach (var edge in edges) ((Entity)edge).Select4(true, null);
-            var chamfer = _fm.InsertFeatureChamfer(2, 0,
-                prm.GlueJointChamferLengthX * MM, prm.GlueJointChamferHeightY * MM, 0, 0, 0, 0);
+            var chamfer = _fm.InsertFeatureChamfer(
+                (int)swChamferType_e.swChamferDistanceDistance, 0,
+                prm.GlueJointChamferLengthX * MM,
+                prm.GlueJointChamferHeightY * MM,
+                0, 0, 0, 0);
             _doc.ClearSelection2(true);
             if (chamfer == null) throw new InvalidOperationException($"Glue-joint chamfer failed for {bodyName}.");
             Rename(chamfer, $"glue_joint_chamfer_{bodyName}");
+
+            var data = (ChamferFeatureData2)chamfer.GetDefinition();
+            data.AccessSelections(_doc, null);
+            data.Type = (int)swChamferType_e.swChamferDistanceDistance;
+            data.EqualDistance = false;
+            data.TangentPropagation = true;
+            data.EdgeChamferAngle = 0.0;
+            data.SetEdgeChamferDistance(0, prm.GlueJointChamferLengthX * MM);
+            data.SetEdgeChamferDistance(1, prm.GlueJointChamferHeightY * MM);
+            bool modified = chamfer.ModifyDefinition(data, _doc, null);
+            data.ReleaseSelectionAccess();
+            if (!modified) throw new InvalidOperationException($"Could not set distance-distance chamfer mode for {bodyName}.");
+            _doc.EditRebuild3();
+
+            var verify = (ChamferFeatureData2)chamfer.GetDefinition();
+            verify.AccessSelections(_doc, null);
+            Log.Info($"{bodyName}: chamfer type={verify.Type}, equalDistance={verify.EqualDistance}, " +
+                     $"tangentPropagation={verify.TangentPropagation}, " +
+                     $"distance0={verify.GetEdgeChamferDistance(0) * 1000:0.###} mm, " +
+                     $"distance1={verify.GetEdgeChamferDistance(1) * 1000:0.###} mm.");
+            verify.ReleaseSelectionAccess();
         }
 
         static List<(double[] p0, double[] p1)> SnapshotAnyEdges(IEnumerable<Edge> edges)
