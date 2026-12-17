@@ -67,6 +67,8 @@ namespace DiskInsertTool
                 public double GlueJointChamferHeightY = 0.2;
                 public double InletBossOuterDiameter = 12.0;
                 public double InletClearanceHoleDiameter = 14.0;
+        public int[] TopBodyRgb = { 255, 128, 128 };
+        public int[] BottomBodyRgb = { 128, 255, 255 };
                 public Func<int, double> InletHoleDiameterAt = position => position == 11 ? 9.0 : position == 13 ? 8.5 : 8.75;
             }
 
@@ -602,7 +604,7 @@ namespace DiskInsertTool
         // Pipeline
         // ------------------------------------------------------------------
 
-        public void BuildCore(InsertGeometry g)
+        public void BuildCore(InsertGeometry g, ModuleParams prm)
         {
             Log.Info($"Pitch p = {g.Pitch:0.####} mm");
             var sheet = BuildCorrugatedSheet(g);
@@ -647,6 +649,7 @@ namespace DiskInsertTool
                                         Check("after top joining plate");
 
                                         NameJoinedBodies();
+                                        ApplyJoinedBodyAppearances(g);
                                         Check("after naming joined bodies");
 
                                         var bosses = BuildInletBosses(g);
@@ -660,7 +663,8 @@ namespace DiskInsertTool
                                         Rename(clearances, "Cut-Extrude1 - inlet boss clearances thru bottom plate where needed");
                                         Check("after inlet clearances");
 
-                                        ApplyFinishingFeatures(g);
+                                        ProcessChannelFilletEdges(prm);
+                                        ProcessGlueJointChamferEdges(prm);
                                         Check("after finishing features");
         }
 
@@ -1178,6 +1182,28 @@ namespace DiskInsertTool
                             : (cz < -3.5 ? "BOT-R" : "TOP-R");
                         body.Name = name;
                         Log.Info($"Joined body renamed {name}: X center={cx:0.###} mm, Z center={cz:0.###} mm.");
+                    }
+                }
+
+                void ApplyJoinedBodyAppearances(InsertGeometry g)
+                {
+                    foreach (var name in new[] { "TOP-R", "TOP-L", "BOT-R", "BOT-L" })
+                    {
+                        var body = NamedBody(name);
+                        var rgb = name.StartsWith("TOP-", StringComparison.Ordinal) ? g.TopBodyRgb : g.BottomBodyRgb;
+                        if (rgb == null || rgb.Length != 3 || rgb.Any(c => c < 0 || c > 255))
+                            throw new InvalidOperationException($"RGB appearance for {name} must contain three values from 0 to 255.");
+
+                        // Apply appearance directly to the Body2 object. The
+                        // MaterialPropertyValues2 array is RGB, ambient, diffuse,
+                        // specular, spread, transparency, emission, reflection.
+                        body.MaterialPropertyValues2 = new double[]
+                        {
+                            rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0,
+                            1.0, 1.0, 0.3, 0.6, 0.0, 0.0, 0.0
+                        };
+                        var actual = (double[])body.MaterialPropertyValues2;
+                        Log.Info($"{name}: body appearance values=[{string.Join(", ", actual.Select(v => v.ToString("0.###")))}]");
                     }
                 }
 

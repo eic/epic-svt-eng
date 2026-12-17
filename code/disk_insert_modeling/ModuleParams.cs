@@ -54,6 +54,12 @@ namespace DiskInsertTool
         [YamlMember(Alias = "inlet_hole_diameters_by_position")]
         public Dictionary<int, double> InletHoleDiametersByPosition { get; set; } = new Dictionary<int, double>();
 
+        [YamlMember(Alias = "top_body_rgb")]
+        public int[] TopBodyRgb { get; set; } = new[] { 255, 128, 128 };
+
+        [YamlMember(Alias = "bottom_body_rgb")]
+        public int[] BottomBodyRgb { get; set; } = new[] { 128, 255, 255 };
+
         [YamlMember(Alias = "should_only_visualize_finishing_fillets")]
         public bool ShouldOnlyVisualizeFinishingFillets { get; set; } = true;
 

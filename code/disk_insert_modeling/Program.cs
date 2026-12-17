@@ -77,12 +77,12 @@ namespace DiskInsertTool
                                     GlueJointChamferHeightY = prm.GlueJointChamferHeightY,
                                     InletBossOuterDiameter = prm.InletBossOuterDiameter,
                                     InletClearanceHoleDiameter = prm.InletClearanceHoleDiameter,
+                                    TopBodyRgb = prm.TopBodyRgb,
+                                    BottomBodyRgb = prm.BottomBodyRgb,
                                     InletHoleDiameterAt = prm.InletHoleDiameterAt
-                                });
-                                if (!prm.ShouldUsePreexistingTestFileForFinishingFilletsSelection)
-                                    builder.ProcessChannelFilletEdges(prm);
-                                if (!prm.ShouldUsePreexistingTestFileForGlueJointChamfersSelection)
-                                    builder.ProcessGlueJointChamferEdges(prm);
+                                }, prm);
+                                // BuildCore applies the validated finishing and
+                                // glue-joint pipelines exactly once.
                                                             Log.Info($"Build {buildNumber} complete; closing generated part.");
                                 return 0;
                             }

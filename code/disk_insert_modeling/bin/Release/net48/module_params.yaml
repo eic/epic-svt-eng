@@ -15,6 +15,10 @@ internal_fillet_radius: 0.5
 glue_joint_chamfer_length_x: 0.6
 glue_joint_chamfer_height_y: 0.2
 
+# Body appearance colors as 8-bit RGB values.
+top_body_rgb: [255, 128, 128]
+bottom_body_rgb: [128, 255, 255]
+
 # Inlet bosses and concentric holes, in millimeters.
 inlet_boss_outer_diameter: 12.0
 inlet_clearance_hole_diameter: 14.0
@@ -28,7 +32,7 @@ inlet_hole_diameters_by_position:
 # ---------------------------------------------------------------------------
 # Debugging and development controls (not module geometry).
 # ---------------------------------------------------------------------------
-build_count: 406
+build_count: 411
 save_every_n_builds: 5
 
 # Option instead of building actual finishing fillets and chamfers on the channels
@@ -41,8 +45,8 @@ should_only_visualize_glue_joint_chamfers: false
 # The booleans below control whether to use these or not.
 ready_to_test_fillets_path: partial_disk_proto_manually_built_examples/ready-to-test-fillets.SLDPRT
 ready_to_test_chamfers_path: partial_disk_proto_manually_built_examples/ready-to-test-chamfers.SLDPRT
-should_use_preexisting_test_file_for_finishing_fillets_selection: true
-should_use_preexisting_test_file_for_glue_joint_chamfers_selection: true
+should_use_preexisting_test_file_for_finishing_fillets_selection: false
+should_use_preexisting_test_file_for_glue_joint_chamfers_selection: false
 
 # Prototype-only additional channel fillet selections (i.e. extra internal_finishing_fillet
 # edges that happen at the special edge trim pieces that are part of the PARTIAL DISK PROTO design.
