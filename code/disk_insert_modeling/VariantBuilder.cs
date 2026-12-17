@@ -107,9 +107,11 @@ namespace DiskInsertTool
             _ext = _doc.Extension;
         }
 
-        // highlight mode: create a separate 3D sketch for every filter stage.
-        // Each sketch contains the edges that survive that stage, so the
-        // candidate set can be inspected without relying on transient selection.
+        // highlight mode: visualize Steps 0-5, which specifically determine
+        // which X-parallel edges of the channel features receive external and
+        // internal fillets. Each hidden 3D sketch contains the channel-edge
+        // candidates surviving that stage, not a general classification of all
+        // edges for other modeling operations.
         public void HighlightExternalCandidates(ModuleParams prm)
         {
             RemoveDiagnosticSketches();
@@ -141,6 +143,14 @@ namespace DiskInsertTool
                 var external = step4.Where(e => classifications[e] == 2).ToList();
                 var internalE = step4.Where(e => classifications[e] == 3).ToList();
 
+                // Prototype-only add-on for channel-feature fillet edges: run
+                // after normal Steps 0-5 and only add X-parallel channel edges
+                // to the internal-fillet set; never remove or reclassify the
+                // normal external/internal fillet selections.
+                var protoAdded = AddProtoInternalEdges(name, step1, internalE, prm);
+                if (protoAdded.Count > 0)
+                    Log.Info($"{name}: proto_edges_mode added {protoAdded.Count} internal edges.");
+
                 // Capture every coordinate before the first sketch operation.
                 var snapshots = new Dictionary<string, List<(double[] p0, double[] p1)>>();
                 snapshots[$"step0_allEdges_{name}"] = SnapshotEdges(step0);
@@ -158,6 +168,29 @@ namespace DiskInsertTool
                     DrawEdgeSet(snapshot.Key, snapshot.Value);
             }
             _doc.ViewZoomtofit2();
+        }
+
+        static List<Edge> AddProtoInternalEdges(string bodyName, List<Edge> xParallel,
+            List<Edge> internalEdges, ModuleParams prm)
+        {
+            var added = new List<Edge>();
+            if (!prm.ProtoEdgesMode || prm.ProtoInternalBodies == null ||
+                !prm.ProtoInternalBodies.Contains(bodyName, StringComparer.OrdinalIgnoreCase) ||
+                prm.ProtoInternalYValues == null) return added;
+
+            foreach (var edge in xParallel)
+            {
+                if (internalEdges.Contains(edge) || !TryGetXEdge(edge, out var p0, out var p1)) continue;
+                double y0 = p0[1] * 1000;
+                double y1 = p1[1] * 1000;
+                bool matches = prm.ProtoInternalYValues.Any(y =>
+                    Math.Abs(y0 - y) <= prm.ProtoYToleranceMm &&
+                    Math.Abs(y1 - y) <= prm.ProtoYToleranceMm);
+                if (!matches) continue;
+                internalEdges.Add(edge);
+                added.Add(edge);
+            }
+            return added;
         }
 
         static bool IsXParallelEdge(Edge edge)

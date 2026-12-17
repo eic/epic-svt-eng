@@ -29,3 +29,14 @@ inlet_hole_diameters_by_position:
 build_count: 406
 # Save every Nth generated part as SLDPRT; always close generated parts afterward.
 save_every_n_builds: 5
+
+# ---------------------------------------------------------------------------
+# Prototype-only channel-feature fillet edge additions (separate from normal
+# geometry parameters). Normal Steps 0-5 specifically determine which X-parallel
+# edges of the channel features receive external and internal fillets. These
+# additions run afterward and never remove or reclassify normal fillet edges.
+# ---------------------------------------------------------------------------
+proto_edges_mode: true
+proto_internal_y_values: [171.062, 245.962]  # mm
+proto_internal_bodies: [BOT-R, BOT-L]
+proto_y_tolerance_mm: 0.001

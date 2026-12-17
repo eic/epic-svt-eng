@@ -54,6 +54,22 @@ namespace DiskInsertTool
         [YamlMember(Alias = "inlet_hole_diameters_by_position")]
         public Dictionary<int, double> InletHoleDiametersByPosition { get; set; } = new Dictionary<int, double>();
 
+        // Optional prototype-only additions for channel-feature fillet edges,
+        // applied after normal Steps 0-5 select the X-parallel channel edges
+        // for external and internal fillets. Disabled by default so existing
+        // behavior is unchanged.
+        [YamlMember(Alias = "proto_edges_mode")]
+        public bool ProtoEdgesMode { get; set; } = false;
+
+        [YamlMember(Alias = "proto_internal_y_values")]
+        public double[] ProtoInternalYValues { get; set; } = new[] { 171.062, 245.962 };
+
+        [YamlMember(Alias = "proto_internal_bodies")]
+        public string[] ProtoInternalBodies { get; set; } = new[] { "BOT-R", "BOT-L" };
+
+        [YamlMember(Alias = "proto_y_tolerance_mm")]
+        public double ProtoYToleranceMm { get; set; } = 0.001;
+
         public double InletHoleDiameterAt(int position)
         {
             if (InletHoleDiametersByPosition == null || InletHoleDiametersByPosition.Count == 0)
