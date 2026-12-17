@@ -129,20 +129,26 @@ namespace DiskInsertTool
                 var step1 = edges.Where(IsXParallelEdge).ToList();
                 var step2 = step1.Where(HasPlaneAndCylinder).ToList();
                 var step3 = ApplyInnerEndpointRule(step2);
-                var step4 = step3.Where(HasAcutePlaneCylinderCorner).ToList();
-                var external = step4.Where(e => ClassifyCornerEdge(e) == 2).ToList();
-                var internalE = step4.Where(e => ClassifyCornerEdge(e) == 3).ToList();
+                var classifications = step3.ToDictionary(e => e, e => ClassifyCornerEdge(e));
+                var step4 = step3.Where(e => classifications[e] != 0).ToList();
+                var external = step4.Where(e => classifications[e] == 2).ToList();
+                var internalE = step4.Where(e => classifications[e] == 3).ToList();
+
+                // Capture every coordinate before the first sketch operation.
+                var snapshots = new Dictionary<string, List<(double[] p0, double[] p1)>>();
+                snapshots[$"step0_allEdges_{name}"] = SnapshotEdges(step0);
+                snapshots[$"step1_xParallel_{name}"] = SnapshotEdges(step1);
+                snapshots[$"step2_planeCylinder_{name}"] = SnapshotEdges(step2);
+                snapshots[$"step3_innerEndpoint_{name}"] = SnapshotEdges(step3);
+                snapshots[$"step4_acuteCorner_{name}"] = SnapshotEdges(step4);
+                snapshots[$"step5_external_{name}"] = SnapshotEdges(external);
+                snapshots[$"step5_internal_{name}"] = SnapshotEdges(internalE);
 
                 Log.Info($"{name}: step0={step0.Count} step1={step1.Count} step2={step2.Count} " +
                          $"step3={step3.Count} step4={step4.Count} external={external.Count} internal={internalE.Count}");
 
-                DrawEdgeSet($"step0_allEdges_{name}", step0);
-                DrawEdgeSet($"step1_xParallel_{name}", step1);
-                DrawEdgeSet($"step2_planeCylinder_{name}", step2);
-                DrawEdgeSet($"step3_innerEndpoint_{name}", step3);
-                DrawEdgeSet($"step4_acuteCorner_{name}", step4);
-                DrawEdgeSet($"step5_external_{name}", external);
-                DrawEdgeSet($"step5_internal_{name}", internalE);
+                foreach (var snapshot in snapshots)
+                    DrawEdgeSet(snapshot.Key, snapshot.Value);
             }
             _doc.ViewZoomtofit2();
         }
@@ -200,8 +206,8 @@ namespace DiskInsertTool
             return ClassifyCornerEdge(edge) != 0;
         }
 
-        // 0 = not a plane/cyl X-parallel corner or smoothly tangent; 1 = sharp
-        // corner (unclassified); 2 = external; 3 = internal.
+        // 0 = smooth G1 continuation; 2 = tangent cusp (external);
+        // 3 = transversal G0 corner (internal).
         static int ClassifyCornerEdge(Edge edge)
         {
             if (!TryGetXEdge(edge, out var p0, out var p1)) return 0;
@@ -213,73 +219,64 @@ namespace DiskInsertTool
                 return 0;
             int pi = surfaces[0].IsPlane() ? 0 : 1;
             int ci = 1 - pi;
-            var planeNormal = (double[])faces[pi].Normal;
-            if (Math.Abs(planeNormal[0]) > 0.0001 || Math.Abs(planeNormal[1]) > 0.0001 ||
-                Math.Abs(Math.Abs(planeNormal[2]) - 1.0) > 0.0001) return 0;
-            var n = new[] { planeNormal[0], planeNormal[1], planeNormal[2] };
+            var n = Normalize((double[])faces[pi].Normal);
+            if (Math.Abs(n[0]) > 0.0001 || Math.Abs(n[1]) > 0.0001 ||
+                Math.Abs(Math.Abs(n[2]) - 1.0) > 0.0001) return 0;
 
-            // Cylinder axis and radial direction at the edge midpoint.
-            var cylParamsObj = (double[])surfaces[ci].CylinderParams;
-            // CylinderParams: [0..2] axis vector, [3..5] axis point, [6] radius.
-            var axisDir = new[] { cylParamsObj[0], cylParamsObj[1], cylParamsObj[2] };
-            var axisLoc = new[] { cylParamsObj[3], cylParamsObj[4], cylParamsObj[5] };
+            var cp = (double[])surfaces[ci].CylinderParams;
+            var axis = Normalize(new[] { cp[0], cp[1], cp[2] });
+            var axisPoint = new[] { cp[3], cp[4], cp[5] };
             var m = new[] { (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2 };
-            double t = (m[0] - axisLoc[0]) * axisDir[0] + (m[1] - axisLoc[1]) * axisDir[1] + (m[2] - axisLoc[2]) * axisDir[2];
-            var c = new[] { axisLoc[0] + axisDir[0] * t, axisLoc[1] + axisDir[1] * t, axisLoc[2] + axisDir[2] * t };
-            var r = new[] { m[0] - c[0], m[1] - c[1], m[2] - c[2] };
-            double rLen = Math.Sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
-            if (rLen < 1e-12) return 0;
-            r[0] /= rLen; r[1] /= rLen; r[2] /= rLen;
+            double along = Dot(Subtract(m, axisPoint), axis);
+            var center = Add(axisPoint, Scale(axis, along));
+            var radial = Normalize(Subtract(m, center));
+            var cylinderNormal = faces[ci].FaceInSurfaceSense() ? radial : Negate(radial);
 
-            // Evaluate the cylinder normal at the edge midpoint. The radial
-            // direction alone is not sufficient: the face may be trimmed or
-            // reversed, and the normal must be evaluated at the actual edge.
-            var uv = (double[])surfaces[ci].ReverseEvaluate(m[0], m[1], m[2]);
-            var eval = (double[])surfaces[ci].Evaluate(uv[0], uv[1], 1, 1);
-            // Evaluate returns point, first derivatives, and second derivatives;
-            // the first two derivative vectors are at indices 3..5 and 6..8.
-            var du = new[] { eval[3], eval[4], eval[5] };
-            var dv = new[] { eval[6], eval[7], eval[8] };
-            var cylNormal = new[]
-            {
-                du[1] * dv[2] - du[2] * dv[1],
-                du[2] * dv[0] - du[0] * dv[2],
-                du[0] * dv[1] - du[1] * dv[0]
-            };
-            double normalLength = Math.Sqrt(cylNormal[0] * cylNormal[0] + cylNormal[1] * cylNormal[1] + cylNormal[2] * cylNormal[2]);
-            if (normalLength < 1e-12) return 0;
-            cylNormal[0] /= normalLength;
-            cylNormal[1] /= normalLength;
-            cylNormal[2] /= normalLength;
-            if (!faces[ci].FaceInSurfaceSense())
-            {
-                cylNormal[0] = -cylNormal[0];
-                cylNormal[1] = -cylNormal[1];
-                cylNormal[2] = -cylNormal[2];
-            }
+            // Non-parallel surface normals mean a transversal G0 corner.
+            if (Math.Abs(Dot(n, cylinderNormal)) < 0.999) return 3;
 
-            // First classify by the actual surface normals at the contact.
-            // Non-parallel normals are a transversal G0 corner (internal).
-            double normalDot = Dot(n, cylNormal);
-            if (Math.Abs(normalDot) < 0.999) return 3;
-
-            // For tangent contact, compare the oriented profile tangents on
-            // the two sides of the contact in the YZ section. The shared
-            // X-edge tangent itself is not useful: it is parallel for every
-            // candidate. The cylinder profile tangent is axis x radial; the
-            // plane profile tangent is the in-plane YZ direction.
-            var axis = Normalize(axisDir);
-            var radial = Normalize(r);
-            var cylinderProfileTangent = Normalize(Cross(axis, radial));
-            var planeProfileTangent = Normalize(Cross(n, new[] { 1.0, 0.0, 0.0 }));
-            double profileDot = Dot(cylinderProfileTangent, planeProfileTangent);
-
-            // Same-direction profile travel is G1 and must be eliminated.
-            // Reversed profile travel is a tangent cusp and is external.
-            if (profileDot > 0.999) return 0;
-            if (profileDot < -0.999) return 2;
-            return 3;
+            var cylinderTangent = Normalize(Cross(axis, radial));
+            var planeTangent = Normalize(Cross(n, new[] { 1.0, 0.0, 0.0 }));
+            // At a tangent contact, use the actual trimmed profile extents.
+            // P is the contact, A is the arc's farther endpoint, and L is
+            // the plane profile's farther endpoint. If A and L lie on the
+            // same side of the vertical line through P, the profile reverses
+            // direction: this is an external tangent cusp.
+            double? arcFarY = ProfileFarEndpointY(faces[ci], m, cylinderTangent);
+            double? planeFarY = ProfileFarEndpointY(faces[pi], m, planeTangent);
+            if (!arcFarY.HasValue || !planeFarY.HasValue) return 3;
+            double arcSide = m[1] - arcFarY.Value;
+            double planeSide = m[1] - planeFarY.Value;
+            return arcSide * planeSide > 0 ? 2 : 0;
         }
+
+        static double? ProfileFarEndpointY(Face2 face, double[] contact, double[] tangent)
+        {
+            // Tessellation respects the trimmed face. Select the profile
+            // endpoint farthest from P along the face's profile direction.
+            var triangles = face.GetTessTriangles(true) as float[];
+            if (triangles == null || triangles.Length < 9) return null;
+            double bestProjection = 0;
+            double bestY = contact[1];
+            bool found = false;
+            for (int i = 0; i + 2 < triangles.Length; i += 3)
+            {
+                var q = new[] { (double)triangles[i], (double)triangles[i + 1], (double)triangles[i + 2] };
+                var d = Subtract(q, contact);
+                double projection = Dot(d, tangent);
+                if (Math.Abs(projection) > Math.Abs(bestProjection))
+                {
+                    bestProjection = projection;
+                    bestY = q[1];
+                    found = true;
+                }
+            }
+            return found ? (double?)bestY : null;
+        }
+
+        static double[] Add(double[] a, double[] b) => new[] { a[0] + b[0], a[1] + b[1], a[2] + b[2] };
+        static double[] Subtract(double[] a, double[] b) => new[] { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+        static double[] Scale(double[] a, double s) => new[] { a[0] * s, a[1] * s, a[2] * s };
 
         static double[] Negate(double[] v)
         {
@@ -302,15 +299,17 @@ namespace DiskInsertTool
             return length < 1e-12 ? new[] { 0.0, 0.0, 0.0 } : new[] { v[0] / length, v[1] / length, v[2] / length };
         }
 
-        void DrawEdgeSet(string sketchName, List<Edge> edges)
+        static List<(double[] p0, double[] p1)> SnapshotEdges(IEnumerable<Edge> edges)
         {
-            // Snapshot coordinates before entering a sketch. Creating sketch
-            // geometry can invalidate the body's COM edge pointers.
             var lines = new List<(double[] p0, double[] p1)>();
             foreach (var e in edges)
                 if (TryGetXEdge(e, out var p0, out var p1))
                     lines.Add((p0, p1));
+            return lines;
+        }
 
+        void DrawEdgeSet(string sketchName, List<(double[] p0, double[] p1)> lines)
+        {
             _sm.Insert3DSketch(true);
             foreach (var line in lines)
                 _sm.CreateLine(line.p0[0], line.p0[1], line.p0[2],
