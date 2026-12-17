@@ -811,8 +811,6 @@ namespace DiskInsertTool
                             scope.AccessSelections(_doc, null);
                             scope.FeatureScope = true;
                             scope.AutoSelect = false;
-                            scope.SetEndCondition(true, (int)swEndConditions_e.swEndCondThroughNext);
-                            scope.SetDepth(true, 0);
                             scope.FeatureScopeBodies = targets.Select(t => t.Body).ToArray();
                             scope.ReleaseSelectionAccess();
                             if (!f.ModifyDefinition(scope, _doc, null))
