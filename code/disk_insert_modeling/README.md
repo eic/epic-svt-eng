@@ -55,9 +55,10 @@ Launch the GUI with `gui`, or run the executable without arguments:
 
 The window contains step 0 followed by the 13 geometry stage buttons in pipeline
 order, with a configuration area to the right of each button. Existing YAML dimensions are editable for the
-corrugation, inlet features, and finishing features; other rows are placeholders for
-future stage-specific settings. GUI edits apply to the current session and do not
-rewrite the YAML values.
+corrugation, ring outer radius, inlet features, and finishing features; other rows
+are placeholders for future stage-specific settings. GUI edits apply to the current
+session and do not rewrite the YAML values. A green check mark appears beside each
+step after it completes successfully.
 
 - **Run all steps** runs the complete sequence, increments the build counter,
   and applies the configured CAD-file and screenshot behavior. A drop-down selects
@@ -128,7 +129,11 @@ colors as 8-bit values.
 
 Currently connected to geometry generation:
 
+- `ring_outer_radius`
+- `corrugation_height`
+- `corrugation_pitch`
 - `corrugation_fillet_radius`
+- `thin_wall_out` and `thin_wall_in`
 - `external_fillet_radius` and `internal_fillet_radius`
 - `glue_joint_chamfer_length_x` and `glue_joint_chamfer_height_y`
 - `inlet_boss_outer_diameter` and `inlet_clearance_hole_diameter`
@@ -144,8 +149,16 @@ Loaded, validated, and logged, but **not yet used to drive geometry**:
 
 Many other dimensions are currently defined in `InsertGeometry` or directly in the
 feature-construction methods in [VariantBuilder.cs](VariantBuilder.cs). These include
-the corrugation pitch and height, ring radii, Y-band limits, shell thickness,
+the corrugation pitch and height, ring inner radius, Y-band limits, shell thickness,
 position trims, joining-plate profiles, and inlet coordinates.
+
+Generated sketch segments are fixed after creation. YAML and GUI dimensions drive
+the generated coordinates directly; the tool does not add sketch dimensions.
+New parts use millimeters with three decimal places.
+
+The annular ring thickness is derived automatically as
+`corrugation_height + thin_wall_out + thin_wall_in`. For example, a height of 7 mm
+and wall thicknesses of 0.4 and 0.1 mm produce a 7.5 mm ring.
 
 ### Development controls
 

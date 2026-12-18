@@ -57,7 +57,12 @@ namespace DiskInsertTool
 
         public static InsertGeometry CreateGeometry(ModuleParams prm) => new InsertGeometry
         {
+            RingOuterR = prm.RingOuterRadius,
+            CorrugationHeight = prm.CorrugationHeight,
+            Pitch = prm.CorrugationPitch,
             BendRadius = prm.CorrugationFilletRadius,
+            WallOut = prm.ThinWallOut,
+            WallIn = prm.ThinWallIn,
             ExternalFilletRadius = prm.ExternalFilletRadius,
             InternalFilletRadius = prm.InternalFilletRadius,
             GlueJointChamferLengthX = prm.GlueJointChamferLengthX,

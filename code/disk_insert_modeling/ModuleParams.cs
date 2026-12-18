@@ -30,8 +30,23 @@ namespace DiskInsertTool
         [YamlMember(Alias = "module_offset_y")]
         public double ModuleOffsetY { get; set; }
 
+        [YamlMember(Alias = "ring_outer_radius")]
+        public double RingOuterRadius { get; set; } = 458.0;
+
+        [YamlMember(Alias = "corrugation_height")]
+        public double CorrugationHeight { get; set; } = 6.0;
+
+        [YamlMember(Alias = "corrugation_pitch")]
+        public double CorrugationPitch { get; set; } = 34.766;
+
         [YamlMember(Alias = "corrugation_fillet_radius")]
         public double CorrugationFilletRadius { get; set; } = 5.0;
+
+        [YamlMember(Alias = "thin_wall_out")]
+        public double ThinWallOut { get; set; } = 0.2;
+
+        [YamlMember(Alias = "thin_wall_in")]
+        public double ThinWallIn { get; set; } = 0.1;
 
         [YamlMember(Alias = "external_fillet_radius")]
         public double ExternalFilletRadius { get; set; } = 0.5;
@@ -174,7 +189,12 @@ namespace DiskInsertTool
             if (CadFileHandlingAfterBuild != "save_close" && CadFileHandlingAfterBuild != "discard" &&
                 CadFileHandlingAfterBuild != "save_open" && CadFileHandlingAfterBuild != "keep_open_nosave")
                 throw new InvalidDataException("cad_file_handling_after_build must be one of: save_close, discard, save_open, keep_open_nosave.");
+            if (RingOuterRadius <= 0) missing.Add("ring_outer_radius");
+            if (CorrugationHeight <= 0) missing.Add("corrugation_height");
+            if (CorrugationPitch <= 0) missing.Add("corrugation_pitch");
             if (CorrugationFilletRadius <= 0) missing.Add("corrugation_fillet_radius");
+            if (ThinWallOut <= 0) missing.Add("thin_wall_out");
+            if (ThinWallIn <= 0) missing.Add("thin_wall_in");
             if (ExternalFilletRadius <= 0) missing.Add("external_fillet_radius");
             if (InternalFilletRadius <= 0) missing.Add("internal_fillet_radius");
             if (GlueJointChamferLengthX <= 0) missing.Add("glue_joint_chamfer_length_x");
@@ -194,7 +214,9 @@ namespace DiskInsertTool
         public override string ToString() =>
             $"module_length_x={ModuleLengthX} mm, module_min_width_y={ModuleMinWidthY} mm, " +
             $"module_max_width_y={ModuleMaxWidthY} mm, module_offset_x={ModuleOffsetX} mm, " +
-            $"module_offset_y={ModuleOffsetY} mm, corrugation_fillet_radius={CorrugationFilletRadius} mm, " +
+            $"module_offset_y={ModuleOffsetY} mm, ring_outer_radius={RingOuterRadius} mm, " +
+            $"corrugation_height={CorrugationHeight} mm, corrugation_pitch={CorrugationPitch} mm, " +
+            $"corrugation_fillet_radius={CorrugationFilletRadius} mm, thin_wall_out={ThinWallOut} mm, thin_wall_in={ThinWallIn} mm, " +
             $"external_fillet_radius={ExternalFilletRadius} mm, " +
             $"internal_fillet_radius={InternalFilletRadius} mm, " +
             $"glue_joint_chamfer_length_x={GlueJointChamferLengthX} mm, " +

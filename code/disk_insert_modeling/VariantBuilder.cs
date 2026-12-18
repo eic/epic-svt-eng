@@ -29,7 +29,7 @@ namespace DiskInsertTool
         public double SiliconWidth = 18.516;      // "w"
         public double InactiveEdge = 0.55;        // "a"
         public double OverlapMargin = 0.03;       // "b"
-        public double Pitch => 2 * (SiliconWidth - 2 * InactiveEdge * (1 + OverlapMargin)); // "p" = 34.766
+        public double Pitch = 34.766;
         public double CorrugationHeight = 6.0;    // D2@Sketch2
         public double BendRadius = 5.0;           // D3@Sketch2
         public double BendAngleDeg = 45.0;        // D4@Sketch2
@@ -41,8 +41,8 @@ namespace DiskInsertTool
         // Ring (Sketch6 / Revolve1)
         public double RingInnerR = 400.0;
         public double RingOuterR = 458.0;
-        public double RingZmin = -0.1;            // sketch X; model Z = -sketch X
-                public double RingZmax = 6.2;             // gives model Z = -6.2 .. +0.1
+        public double RingZmin => -WallIn;
+        public double RingZmax => CorrugationHeight + WallOut;
 
         // Y-band trim (Sketch14)
         public double BandCenterY = 208.512;
@@ -549,6 +549,9 @@ namespace DiskInsertTool
                 doc = (ModelDoc2)app.NewPart();
             }
             if (doc == null) throw new InvalidOperationException("Could not create a new part document.");
+            doc.SetUnits((short)swLengthUnit_e.swMM, 3, 0, 0, false);
+            doc.SetAngularUnits((short)swAngleUnit_e.swDEGREES, 3, 0, 0);
+            Log.Info("New part units: millimeters, three decimal places.");
             return doc;
         }
 
@@ -734,6 +737,7 @@ namespace DiskInsertTool
             }
             _sm.AddToDB = false;
             _sm.DisplayWhenAdded = true;
+            FixCurrentSketchGeometry();
             RenameActiveSketch("Sketch2");
             _sm.InsertSketch(true);
             _doc.ClearSelection2(true);
@@ -792,9 +796,11 @@ namespace DiskInsertTool
         {
             // Sketch6 on Right Plane. Sketch X = model -Z, sketch Y = model Y.
             // The reference rectangle spans model Z in [-6.2, +0.1], i.e. sketch X in
-            // [-0.1, 6.2], and model Y (radius) in [400, 458]. The revolve axis is the
+            // [-WallIn, CorrugationHeight + WallOut], and model Y (radius) in
+            // [RingInnerR, RingOuterR]. The revolve axis is the
             // sketch's horizontal centreline (sketch Y = 0) = model Z axis, so the ring
             // lies in the disk (XY) plane.
+            Log.Info($"Ring thickness = corrugation height + wall out + wall in = {g.RingZmax - g.RingZmin:0.###} mm.");
             SelectPlane("Right Plane");
             _sm.InsertSketch(true);
             _sm.AddToDB = true;
@@ -807,6 +813,7 @@ namespace DiskInsertTool
             _sm.CreateLine(g.RingZmax * MM, g.RingOuterR * MM, 0, g.RingZmin * MM, g.RingOuterR * MM, 0);
             _sm.CreateLine(g.RingZmin * MM, g.RingOuterR * MM, 0, g.RingZmin * MM, g.RingInnerR * MM, 0);
             _sm.AddToDB = false;
+            FixCurrentSketchGeometry();
             RenameActiveSketch("Sketch6");
             _sm.InsertSketch(true);
             _doc.ClearSelection2(true);
@@ -894,6 +901,7 @@ namespace DiskInsertTool
             _sm.AddToDB = true;
             _sm.CreateCornerRectangle(-500 * MM, y0 * MM, 0, 500 * MM, y1 * MM, 0);
             _sm.AddToDB = false;
+            FixCurrentSketchGeometry();
             RenameActiveSketch("Sketch14");
             _sm.InsertSketch(true);
             _doc.ClearSelection2(true);
@@ -1027,6 +1035,7 @@ namespace DiskInsertTool
                     _sm.AddToDB = true;
                     _sm.CreateCornerRectangle(-halfX * MM, 0, 0, halfX * MM, g.PositionTrimYmax * MM, 0);
                     _sm.AddToDB = false;
+                    FixCurrentSketchGeometry();
                     _sm.InsertSketch(true);
                     _doc.ClearSelection2(true);
                     var sk = LastSketchFeature();
@@ -1112,6 +1121,7 @@ namespace DiskInsertTool
                                         var plateFeature = (Feature)((dynamic)plateSketch);
                                         plateFeature.Name = top ? "Sketch18" : "Sketch15";
                                         _sm.AddToDB = false;
+                                        FixCurrentSketchGeometry();
                     _sm.InsertSketch(true);
                     _doc.ClearSelection2(true);
                                         var sk = plateFeature;
@@ -1307,6 +1317,7 @@ namespace DiskInsertTool
                         _sm.CreateCircle(target.Center.x * MM, target.Center.y * MM, 0,
                             (target.Center.x + radius) * MM, target.Center.y * MM, 0);
                             _sm.AddToDB = false;
+                            FixCurrentSketchGeometry();
                             var sketch = (Sketch)_sm.ActiveSketch;
                             var feature = (Feature)((dynamic)sketch);
                     feature.Name = "Sketch12";
@@ -1373,6 +1384,7 @@ namespace DiskInsertTool
                                     (target.Center.x + radius) * MM, target.Center.y * MM, 0);
                             }
                             _sm.AddToDB = false;
+                            FixCurrentSketchGeometry();
                             var sketch = (Sketch)_sm.ActiveSketch;
                             var feature = (Feature)((dynamic)sketch);
                             feature.Name = "Sketch13";
@@ -1441,6 +1453,7 @@ namespace DiskInsertTool
                                 _sm.CreateCircle(c.x * MM, c.y * MM, 0, (c.x + radius) * MM, c.y * MM, 0);
                             }
                             _sm.AddToDB = false;
+                            FixCurrentSketchGeometry();
                             var sketch = (Sketch)_sm.ActiveSketch;
                             var feature = (Feature)((dynamic)sketch);
                             feature.Name = "Sketch19";
@@ -1553,6 +1566,24 @@ namespace DiskInsertTool
                             return Math.Abs(p1[1] - p0[1]) < 0.00001 &&
                                    Math.Abs(p1[2] - p0[2]) < 0.00001 &&
                                    Math.Abs(p1[0] - p0[0]) > 0.001;
+                        }
+
+                        void FixCurrentSketchGeometry()
+                        {
+                            var sketch = _sm.ActiveSketch;
+                            if (sketch == null) throw new InvalidOperationException("No active sketch to constrain.");
+                            var segments = (object[])sketch.GetSketchSegments() ?? new object[0];
+                            _doc.ClearSelection2(true);
+                            int selected = 0;
+                            foreach (SketchSegment segment in segments)
+                            {
+                                if (segment.ConstructionGeometry) continue;
+                                if (segment.Select4(true, null)) selected++;
+                            }
+                            if (selected == 0) throw new InvalidOperationException("No sketch geometry was selected for fixed constraints.");
+                            _doc.SketchAddConstraints("sgFIXED");
+                            _doc.ClearSelection2(true);
+                            Log.Info($"Applied fixed constraints to {selected} sketch segments.");
                         }
 
                         // ------------------------------------------------------------------

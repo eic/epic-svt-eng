@@ -51,6 +51,7 @@ namespace DiskInsertTool
         readonly ComboBox _cadHandlingCombo;
         readonly CheckBox _saveScreenshotCheckBox;
         readonly List<Button> _stageButtons = new List<Button>();
+        readonly Dictionary<int, Label> _completionChecks = new Dictionary<int, Label>();
         readonly Dictionary<string, TextBox> _numericInputs = new Dictionary<string, TextBox>();
         readonly ToolTip _toolTip = new ToolTip();
         ModelDoc2 _part;
@@ -194,10 +195,11 @@ namespace DiskInsertTool
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
-                ColumnCount = 2,
+                ColumnCount = 3,
                 Padding = new Padding(0, 0, 12, 0)
             };
             _stageTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 285));
+            _stageTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
             _stageTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             scroll.Controls.Add(_stageTable);
             root.Controls.Add(scroll, 0, 4);
@@ -237,10 +239,23 @@ namespace DiskInsertTool
                 _stageButtons.Add(button);
                 _stageTable.Controls.Add(button, 0, row);
 
+                var check = new Label
+                {
+                    Text = "✓",
+                    Font = new Font("Segoe UI", 18F, FontStyle.Bold),
+                    ForeColor = Color.ForestGreen,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Dock = DockStyle.Fill,
+                    Visible = false,
+                    Margin = new Padding(0)
+                };
+                _completionChecks[stage.Number] = check;
+                _stageTable.Controls.Add(check, 1, row);
+
                 var config = CreateStageConfiguration(stage.Number);
                 config.Dock = DockStyle.Fill;
                 config.Margin = new Padding(0, 2, 0, 2);
-                _stageTable.Controls.Add(config, 1, row);
+                _stageTable.Controls.Add(config, 2, row);
             }
         }
 
@@ -256,7 +271,14 @@ namespace DiskInsertTool
             switch (stage)
             {
                 case 1:
+                    AddNumericField(panel, "Height", nameof(ModuleParams.CorrugationHeight), _prm.CorrugationHeight);
+                    AddNumericField(panel, "Pitch", nameof(ModuleParams.CorrugationPitch), _prm.CorrugationPitch);
                     AddNumericField(panel, "Corrugation radius", nameof(ModuleParams.CorrugationFilletRadius), _prm.CorrugationFilletRadius);
+                    AddNumericField(panel, "Wall out", nameof(ModuleParams.ThinWallOut), _prm.ThinWallOut);
+                    AddNumericField(panel, "Wall in", nameof(ModuleParams.ThinWallIn), _prm.ThinWallIn);
+                    break;
+                case 3:
+                    AddNumericField(panel, "Outer radius", nameof(ModuleParams.RingOuterRadius), _prm.RingOuterRadius);
                     break;
                 case 11:
                     AddNumericField(panel, "Boss diameter", nameof(ModuleParams.InletBossOuterDiameter), _prm.InletBossOuterDiameter);
@@ -335,7 +357,8 @@ namespace DiskInsertTool
                     var builder = new VariantBuilder(_sw.App, part);
                     await Task.Run(() => BuildStages.Run(builder, stageNumber, BuildStages.CreateGeometry(_prm), _prm));
                 }
-                SetStatus($"Stage {stageNumber} complete: {stage.Name}.");
+                MarkStepComplete(stageNumber);
+                SetStatus($"Step {stageNumber} complete: {stage.Name}.");
             });
         }
 
@@ -355,6 +378,7 @@ namespace DiskInsertTool
                     {
                         SetStatus($"Running stage {stage.Number} of 13: {stage.Name}...");
                         await Task.Run(() => BuildStages.Run(builder, stage.Number, BuildStages.CreateGeometry(_prm), _prm));
+                        MarkStepComplete(stage.Number);
                     }
                     SetStatus($"Build {buildNumber} complete. Applying output settings...");
                     await Task.Run(() => Program.FinishGeneratedPart(_sw.App, part, _prm, _exeDir));
@@ -444,6 +468,7 @@ namespace DiskInsertTool
         {
             var part = VariantBuilder.NewPart(_sw.App);
             _part = part;
+            RefreshPartList();
             UpdateDocumentLabel();
             Log.Info($"GUI created part '{part.GetTitle()}'.");
             return part;
@@ -476,6 +501,12 @@ namespace DiskInsertTool
                 SetControlsEnabled(true);
                 UpdateDocumentLabel();
             }
+        }
+
+        void MarkStepComplete(int stageNumber)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action<int>(MarkStepComplete), stageNumber); return; }
+            _completionChecks[stageNumber].Visible = true;
         }
 
         void SetControlsEnabled(bool enabled)

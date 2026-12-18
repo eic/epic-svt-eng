@@ -8,8 +8,13 @@ module_max_width_y: 36    # mm, widest module extent along Y
 module_offset_x: -19      # mm, module origin offset along X
 module_offset_y: -16      # mm, module origin offset along Y
 
-# Corrugation and finishing features, in millimeters.
+# Annular ring and corrugation/finishing features, in millimeters.
+ring_outer_radius: 458.0
+corrugation_height: 6.0
+corrugation_pitch: 34.766
 corrugation_fillet_radius: 5.0
+thin_wall_out: 0.2
+thin_wall_in: 0.1
 external_fillet_radius: 0.5
 internal_fillet_radius: 0.5
 glue_joint_chamfer_length_x: 0.6
