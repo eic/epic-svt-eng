@@ -1,4 +1,4 @@
-// ModuleParams.cs
+// Params.cs
 // ---------------
 // Key module-footprint parameters read from a YAML file. Units are millimeters.
 // The values are loaded and validated at startup; the geometry rules that
@@ -173,6 +173,20 @@ namespace DiskInsertTool
                     }
                     File.WriteAllLines(path, lines);
                 }
+
+        public void SaveSnapshot(string path, string runStartedTimestamp, DateTime savedAt)
+        {
+            var serializer = new SerializerBuilder()
+                .WithNamingConvention(UnderscoredNamingConvention.Instance)
+                .Build();
+            using (var writer = new StreamWriter(path))
+            {
+                writer.WriteLine($"# Run started: {runStartedTimestamp}");
+                writer.WriteLine($"# Snapshot saved: {savedAt:yyyy-MM-dd_HH-mm-ss}");
+                writer.WriteLine();
+                serializer.Serialize(writer, this);
+            }
+        }
 
         public void ValidateForBuild() => Validate();
 

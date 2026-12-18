@@ -40,8 +40,8 @@ namespace DiskInsertTool
     public sealed class BuildForm : Form
     {
         readonly SwSession _sw;
-        readonly ModuleParams _prm;
-        readonly string _yamlPath;
+        ModuleParams _prm;
+        string _yamlPath;
         readonly string _exeDir;
         readonly TableLayoutPanel _stageTable;
         readonly Label _documentLabel;
@@ -54,6 +54,8 @@ namespace DiskInsertTool
         readonly Dictionary<int, Label> _completionChecks = new Dictionary<int, Label>();
         readonly Dictionary<string, TextBox> _numericInputs = new Dictionary<string, TextBox>();
         readonly ToolTip _toolTip = new ToolTip();
+        readonly List<Button> _configButtons = new List<Button>();
+        int _configSnapshotCount;
         ModelDoc2 _part;
         bool _running;
 
@@ -99,6 +101,22 @@ namespace DiskInsertTool
             _runAllButton.Click += async (s, e) => await RunAll();
             topPanel.Controls.Add(_runAllButton, 0, 0);
             topPanel.SetColumnSpan(_runAllButton, 2);
+            var yamlPanel = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                WrapContents = true,
+                Margin = new Padding(0, 0, 0, 5)
+            };
+            var loadYamlButton = new Button { Text = "Load YAML...", AutoSize = true };
+            loadYamlButton.Click += (s, e) => LoadYaml();
+            var saveYamlButton = new Button { Text = "Save config snapshot", AutoSize = true };
+            saveYamlButton.Click += (s, e) => SaveConfigSnapshot();
+            _configButtons.Add(loadYamlButton);
+            _configButtons.Add(saveYamlButton);
+            yamlPanel.Controls.Add(loadYamlButton);
+            yamlPanel.Controls.Add(saveYamlButton);
+            topPanel.Controls.Add(yamlPanel, 0, 1);
+            topPanel.SetColumnSpan(yamlPanel, 2);
             var partChoicePanel = new FlowLayoutPanel
             {
                 AutoSize = true,
@@ -122,7 +140,7 @@ namespace DiskInsertTool
             _toolTip.SetToolTip(_partSelectionCombo,
                 "Choose Create new part or an open SOLIDWORKS part. The list refreshes when opened.");
             partChoicePanel.Controls.Add(_partSelectionCombo);
-            topPanel.Controls.Add(partChoicePanel, 0, 1);
+            topPanel.Controls.Add(partChoicePanel, 0, 2);
             _documentLabel = new Label
             {
                 AutoSize = true,
@@ -130,7 +148,7 @@ namespace DiskInsertTool
                 Text = "No current part. Use step 0 to create one, or activate a part in SOLIDWORKS.",
                 Margin = new Padding(0, 0, 0, 8)
             };
-            topPanel.Controls.Add(_documentLabel, 0, 2);
+            topPanel.Controls.Add(_documentLabel, 0, 3);
             topPanel.SetColumnSpan(_documentLabel, 2);
             root.Controls.Add(topPanel, 0, 0);
 
@@ -344,6 +362,73 @@ namespace DiskInsertTool
             return true;
         }
 
+        void LoadYaml()
+        {
+            if (_running) return;
+            using (var dialog = new OpenFileDialog
+            {
+                Title = "Select configuration YAML",
+                Filter = "YAML files (*.yaml;*.yml)|*.yaml;*.yml|All files (*.*)|*.*",
+                InitialDirectory = File.Exists(_yamlPath) ? Path.GetDirectoryName(_yamlPath) : _exeDir,
+                FileName = File.Exists(_yamlPath) ? Path.GetFileName(_yamlPath) : "default_config.yaml"
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    var loaded = ModuleParams.Load(dialog.FileName);
+                    _prm = loaded;
+                    _yamlPath = dialog.FileName;
+                    RefreshConfigurationInputs();
+                    SetStatus($"Loaded configuration: {_yamlPath}");
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "Could not load YAML", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        void RefreshConfigurationInputs()
+        {
+            foreach (var pair in _numericInputs)
+            {
+                double value = (double)typeof(ModuleParams).GetProperty(pair.Key).GetValue(_prm, null);
+                pair.Value.Text = value.ToString("0.###", CultureInfo.InvariantCulture);
+            }
+            for (int i = 0; i < _cadHandlingCombo.Items.Count; i++)
+            {
+                if (((CadHandlingOption)_cadHandlingCombo.Items[i]).Value == _prm.CadFileHandlingAfterBuild)
+                {
+                    _cadHandlingCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+            _saveScreenshotCheckBox.Checked = _prm.SaveScreenshotAfterBuild;
+        }
+
+        void SaveConfigSnapshot()
+        {
+            if (_running || !ApplyNumericInputs()) return;
+            try
+            {
+                string logName = Path.GetFileNameWithoutExtension(Log.FilePath);
+                string timestamp = logName.Substring("disk_insert_run_log_".Length);
+                _configSnapshotCount++;
+                string fileName = $"disk_insert_run_log_{timestamp}_config{_configSnapshotCount}.yaml";
+                string configDirectory = Path.Combine(_exeDir, "configs");
+                Directory.CreateDirectory(configDirectory);
+                string path = Path.Combine(configDirectory, fileName);
+                _prm.SaveSnapshot(path, timestamp, DateTime.Now);
+                SetStatus($"Configuration snapshot saved: {path}");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Could not save configuration snapshot",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         async Task RunSingleStage(int stageNumber)
         {
             if (_running || !ApplyNumericInputs()) return;
@@ -517,6 +602,7 @@ namespace DiskInsertTool
             _saveScreenshotCheckBox.Enabled = enabled;
             foreach (var button in _stageButtons) button.Enabled = enabled;
             foreach (var input in _numericInputs.Values) input.ReadOnly = !enabled;
+            foreach (var button in _configButtons) button.Enabled = enabled;
         }
 
         void SetStatus(string text)

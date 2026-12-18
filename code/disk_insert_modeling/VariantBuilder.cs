@@ -60,7 +60,7 @@ namespace DiskInsertTool
                 public double FirstArcY = 160.07;
                 public double ArcPitchY = 17.383;
 
-                // Finishing dimensions are supplied by module_params.yaml.
+                // Finishing dimensions are supplied by default_config.yaml.
                 public double ExternalFilletRadius = 0.5;
                 public double InternalFilletRadius = 0.5;
                 public double GlueJointChamferLengthX = 0.6;

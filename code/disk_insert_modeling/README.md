@@ -42,7 +42,7 @@ dotnet build -c Release
 ```
 
 The executable is located in `bin/Release/net48`. Both development and executable
-runs use the single project-level [module_params.yaml](module_params.yaml) by default;
+runs use the project-level [default_config.yaml](default_config.yaml) by default;
 no separate runtime copy is created.
 
 ## Geometry-builder GUI
@@ -59,6 +59,12 @@ corrugation, ring outer radius, inlet features, and finishing features; other ro
 are placeholders for future stage-specific settings. GUI edits apply to the current
 session and do not rewrite the YAML values. A green check mark appears beside each
 step after it completes successfully.
+
+**Load YAML...** opens a file picker for an alternate configuration and updates the
+GUI fields. **Save config snapshot** writes the current GUI configuration to the
+`configs` folder as `disk_insert_run_log_<timestamp>_config<N>.yaml`, using the run
+log's timestamp and incrementing N for each snapshot in the session. Header comments
+record both the run-start timestamp and the individual snapshot-save timestamp.
 
 - **Run all steps** runs the complete sequence, increments the build counter,
   and applies the configured CAD-file and screenshot behavior. A drop-down selects
@@ -82,7 +88,7 @@ step after it completes successfully.
 An alternate parameter file can be supplied with `--params`:
 
 ```powershell
-.\bin\Release\net48\DiskInsertTool.exe build --params .\path\to\module_params.yaml
+.\bin\Release\net48\DiskInsertTool.exe build --params .\path\to\default_config.yaml
 ```
 
 The build creates a new unsaved part in the running SOLIDWORKS session and performs
@@ -124,7 +130,7 @@ YAML file.
 
 ## Parameters
 
-[module_params.yaml](module_params.yaml) contains lengths in millimeters and RGB
+[default_config.yaml](default_config.yaml) contains lengths in millimeters and RGB
 colors as 8-bit values.
 
 Currently connected to geometry generation:
@@ -233,7 +239,7 @@ opened read-only and closed without saving at the end of the run.
 - [BuildStages.cs](BuildStages.cs): ordered stage definitions and shared stage dispatch.
 - [VariantBuilder.cs](VariantBuilder.cs): geometry stages, body operations,
   finishing-edge selection, inlet features, and export configurations.
-- [ModuleParams.cs](ModuleParams.cs): YAML loading, validation, interpolation, and
+- [Params.cs](Params.cs): YAML loading, validation, interpolation, snapshots, and
   build-counter persistence.
 - [SwSession.cs](SwSession.cs): SOLIDWORKS connection and reusable inspection helpers.
 - [Log.cs](Log.cs): timestamped console and file logging.
@@ -245,6 +251,7 @@ opened read-only and closed without saving at the end of the run.
 Runtime output is written below `bin/Release/net48`:
 
 - `logs/disk_insert_run_log_*.txt`: timestamped run logs.
+- `configs/disk_insert_run_log_*_config<N>.yaml`: GUI configuration snapshots.
 - `renders/*_try<build>.jpg`: isometric build screenshots.
 - `generated_parts/*_try<build>.SLDPRT`: generated parts.
 

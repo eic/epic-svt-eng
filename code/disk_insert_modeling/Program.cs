@@ -1,7 +1,7 @@
 // Program.cs
 // ----------
 // Entry point for DiskInsertTool. Connects to the running SOLIDWORKS session,
-// loads module_params.yaml, and runs the requested mode.
+// loads default_config.yaml, and runs the requested mode.
 //
 // Geometry operations act on in-memory documents. Reference parts are opened
 // read-only for each inspection run and closed without saving. YAML settings
@@ -45,7 +45,7 @@ namespace DiskInsertTool
             string mode = args.Length > 0 && !args[0].StartsWith("--") ? args[0].ToLowerInvariant() : "gui";
             string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             string projectDirectory = Path.GetFullPath(Path.Combine(exeDir, "..", "..", ".."));
-            string yamlPath = Arg(args, "--params") ?? Path.Combine(projectDirectory, "module_params.yaml");
+            string yamlPath = Arg(args, "--params") ?? Path.Combine(projectDirectory, "default_config.yaml");
 
             Log.SetFolder(Path.Combine(exeDir, "logs"));
             Log.Info($"DiskInsertTool mode={mode} params='{yamlPath}'");
