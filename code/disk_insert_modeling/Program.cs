@@ -28,6 +28,14 @@ namespace DiskInsertTool
             {
                 Log.Error(ex.Message);
                 Log.Info(ex.ToString());
+                if (ex.Message.Contains("SOLIDWORKS must be running"))
+                {
+                    MessageBox.Show(
+                        "SOLIDWORKS is not running.\n\nPlease start SOLIDWORKS, then start DiskInsertTool again.",
+                        "SOLIDWORKS required",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
                 return 1;
             }
         }

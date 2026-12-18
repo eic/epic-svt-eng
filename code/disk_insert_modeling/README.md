@@ -16,7 +16,7 @@ the geometry and edge-selection logic.
 ## Current status
 
 The GUI supports progressive construction through step 0 and 13 ordered geometry
-stage buttons, plus **Run all stages (0–13)**. The `build` command runs the same complete pipeline
+stage buttons, plus **Run all steps**. The `build` command runs the same complete pipeline
 from scratch. The `cad_file_handling_after_build` setting controls whether a part
 produced by Run All or `build` is saved and whether it remains open.
 
@@ -25,7 +25,8 @@ positions, body counts, and feature scopes remain specific to that design.
 
 ## Requirements
 
-- Windows with SOLIDWORKS running before the tool is launched.
+- Windows with SOLIDWORKS running before the tool is launched. If it is not running,
+  a warning dialog asks the user to start SOLIDWORKS and relaunch DiskInsertTool.
 - Code was developed and tested on Solidworks 2024.
 - .NET Framework 4.8, x64.
 - A .NET SDK capable of building the project.
@@ -58,17 +59,18 @@ corrugation, inlet features, and finishing features; other rows are placeholders
 future stage-specific settings. GUI edits apply to the current session and do not
 rewrite the YAML values.
 
-- **Run all stages (0–13)** runs the complete sequence, increments the build counter,
+- **Run all steps** runs the complete sequence, increments the build counter,
   and applies the configured CAD-file and screenshot behavior. A drop-down selects
   **Create new part** or one of the currently open SOLIDWORKS parts. The list refreshes
-  when opened, and **Refresh parts** updates it explicitly.
+  automatically whenever the drop-down opens.
 - **Step 0** creates a new part and makes it the GUI's current part.
 - **Stages 1–13** operate on the GUI's current part. If none exists, they use the
   active SOLIDWORKS part, allowing work on a prepared or previously saved part.
 - Individual stage buttons do not save, close, or increment the build counter.
   Run each stage only when its prerequisite geometry is present.
-- The bottom **CAD file after build** drop-down selects the save/close behavior, and
-  **Save isometric screenshot** independently controls screenshot export.
+- The Run All section includes the **CAD file after build** drop-down and independent
+  **Save isometric screenshot** checkbox. A horizontal divider separates it from the
+  **Step-by-step build** section.
 
 ## Main build command
 

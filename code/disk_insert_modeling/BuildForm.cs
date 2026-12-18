@@ -73,32 +73,23 @@ namespace DiskInsertTool
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 5,
+                RowCount = 6,
                 Padding = new Padding(12)
             };
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(root);
 
-            var heading = new Label
-            {
-                AutoSize = true,
-                Font = new Font(Font, FontStyle.Bold),
-                Text = "Progressive geometry build",
-                Margin = new Padding(0, 0, 0, 6)
-            };
-            root.Controls.Add(heading, 0, 0);
-
-            var topPanel = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 };
-            topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var topPanel = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2 };
             topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             _runAllButton = new Button
             {
-                Text = "Run all stages (0–13)",
+                Text = "Run all steps",
                 AutoSize = true,
                 Padding = new Padding(12, 6, 12, 6),
                 BackColor = Color.FromArgb(220, 235, 250),
@@ -106,12 +97,19 @@ namespace DiskInsertTool
             };
             _runAllButton.Click += async (s, e) => await RunAll();
             topPanel.Controls.Add(_runAllButton, 0, 0);
+            topPanel.SetColumnSpan(_runAllButton, 2);
             var partChoicePanel = new FlowLayoutPanel
             {
                 AutoSize = true,
                 WrapContents = false,
                 Margin = new Padding(0, 0, 16, 5)
             };
+            partChoicePanel.Controls.Add(new Label
+            {
+                Text = "Part document selection:",
+                AutoSize = true,
+                Margin = new Padding(0, 9, 6, 0)
+            });
             _partSelectionCombo = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
@@ -123,15 +121,7 @@ namespace DiskInsertTool
             _toolTip.SetToolTip(_partSelectionCombo,
                 "Choose Create new part or an open SOLIDWORKS part. The list refreshes when opened.");
             partChoicePanel.Controls.Add(_partSelectionCombo);
-            var refreshPartsButton = new Button
-            {
-                Text = "Refresh parts",
-                AutoSize = true,
-                Margin = new Padding(0, 3, 0, 0)
-            };
-            refreshPartsButton.Click += (s, e) => RefreshPartList();
-            partChoicePanel.Controls.Add(refreshPartsButton);
-            topPanel.Controls.Add(partChoicePanel, 1, 0);
+            topPanel.Controls.Add(partChoicePanel, 0, 1);
             _documentLabel = new Label
             {
                 AutoSize = true,
@@ -139,38 +129,16 @@ namespace DiskInsertTool
                 Text = "No current part. Use step 0 to create one, or activate a part in SOLIDWORKS.",
                 Margin = new Padding(0, 0, 0, 8)
             };
-            topPanel.Controls.Add(_documentLabel, 2, 0);
-            root.Controls.Add(topPanel, 0, 1);
-
-            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-            _stageTable = new TableLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                ColumnCount = 2,
-                Padding = new Padding(0, 0, 12, 0)
-            };
-            _stageTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 285));
-            _stageTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            scroll.Controls.Add(_stageTable);
-            root.Controls.Add(scroll, 0, 2);
-
-            _statusLabel = new Label
-            {
-                Dock = DockStyle.Fill,
-                AutoSize = true,
-                MaximumSize = new Size(900, 0),
-                Text = "Ready. Run stages in order; each stage expects the preceding geometry to exist.",
-                Margin = new Padding(0, 10, 0, 0)
-            };
-            root.Controls.Add(_statusLabel, 0, 4);
+            topPanel.Controls.Add(_documentLabel, 0, 2);
+            topPanel.SetColumnSpan(_documentLabel, 2);
+            root.Controls.Add(topPanel, 0, 0);
 
             var outputPanel = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 WrapContents = true,
-                Margin = new Padding(0, 10, 0, 0)
+                Margin = new Padding(0, 0, 0, 6)
             };
             outputPanel.Controls.Add(new Label
             {
@@ -201,7 +169,48 @@ namespace DiskInsertTool
                 Margin = new Padding(0, 7, 0, 0)
             };
             outputPanel.Controls.Add(_saveScreenshotCheckBox);
-            root.Controls.Add(outputPanel, 0, 3);
+            root.Controls.Add(outputPanel, 0, 1);
+
+            var divider = new Label
+            {
+                Dock = DockStyle.Fill,
+                Height = 2,
+                BackColor = SystemColors.ControlDark,
+                Margin = new Padding(0, 6, 0, 10)
+            };
+            root.Controls.Add(divider, 0, 2);
+
+            var stepHeading = new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font, FontStyle.Bold),
+                Text = "Step-by-step build",
+                Margin = new Padding(0, 0, 0, 6)
+            };
+            root.Controls.Add(stepHeading, 0, 3);
+
+            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+            _stageTable = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 2,
+                Padding = new Padding(0, 0, 12, 0)
+            };
+            _stageTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 285));
+            _stageTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            scroll.Controls.Add(_stageTable);
+            root.Controls.Add(scroll, 0, 4);
+
+            _statusLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                MaximumSize = new Size(900, 0),
+                Text = "Ready. Run steps in order; each step expects the preceding geometry to exist.",
+                Margin = new Padding(0, 10, 0, 0)
+            };
+            root.Controls.Add(_statusLabel, 0, 5);
 
             BuildStageRows();
             RefreshPartList();
