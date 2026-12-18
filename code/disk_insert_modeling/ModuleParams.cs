@@ -159,7 +159,9 @@ namespace DiskInsertTool
                     File.WriteAllLines(path, lines);
                 }
 
-                void Validate()
+        public void ValidateForBuild() => Validate();
+
+        void Validate()
         {
             var missing = new List<string>();
             if (ModuleLengthX <= 0) missing.Add("module_length_x");

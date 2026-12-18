@@ -1,7 +1,8 @@
 # DiskInsertTool
 
-`DiskInsertTool` is a Windows/.NET Framework console utility that drives a running
-SOLIDWORKS session through its COM API.
+`DiskInsertTool` is a Windows/.NET Framework application that drives a running
+SOLIDWORKS session through its COM API. It provides a WinForms geometry-builder GUI
+and command-line modes.
 
 As of this writing (2026-12-17), its purpose is to programmatically recreate
 the EC-1016-7741 partial-disk prototype insert as a new multibody part, including
@@ -14,10 +15,10 @@ the geometry and edge-selection logic.
 
 ## Current status
 
-The `build` command runs the complete geometry pipeline from scratch. It is not yet
-a progressive or resumable build system: individual pipeline stages cannot be
-selected from the command line. The `cad_file_handling_after_build` setting controls
-whether the generated part is saved and whether it remains open.
+The GUI supports progressive construction through step 0 and 13 ordered geometry
+stage buttons, plus **Run all stages (0–13)**. The `build` command runs the same complete pipeline
+from scratch. The `cad_file_handling_after_build` setting controls whether a part
+produced by Run All or `build` is saved and whether it remains open.
 
 The current geometry targets the partial-disk prototype. Several dimensions,
 positions, body counts, and feature scopes remain specific to that design.
@@ -42,6 +43,32 @@ dotnet build -c Release
 The executable is located in `bin/Release/net48`. Both development and executable
 runs use the single project-level [module_params.yaml](module_params.yaml) by default;
 no separate runtime copy is created.
+
+## Geometry-builder GUI
+
+Launch the GUI with `gui`, or run the executable without arguments:
+
+```powershell
+.\bin\Release\net48\DiskInsertTool.exe gui
+```
+
+The window contains step 0 followed by the 13 geometry stage buttons in pipeline
+order, with a configuration area to the right of each button. Existing YAML dimensions are editable for the
+corrugation, inlet features, and finishing features; other rows are placeholders for
+future stage-specific settings. GUI edits apply to the current session and do not
+rewrite the YAML values.
+
+- **Run all stages (0–13)** runs the complete sequence, increments the build counter,
+  and applies the configured CAD-file and screenshot behavior. A drop-down selects
+  **Create new part** or one of the currently open SOLIDWORKS parts. The list refreshes
+  when opened, and **Refresh parts** updates it explicitly.
+- **Step 0** creates a new part and makes it the GUI's current part.
+- **Stages 1–13** operate on the GUI's current part. If none exists, they use the
+  active SOLIDWORKS part, allowing work on a prepared or previously saved part.
+- Individual stage buttons do not save, close, or increment the build counter.
+  Run each stage only when its prerequisite geometry is present.
+- The bottom **CAD file after build** drop-down selects the save/close behavior, and
+  **Save isometric screenshot** independently controls screenshot export.
 
 ## Main build command
 
@@ -184,9 +211,12 @@ opened read-only and closed without saving at the end of the run.
 
 ## Source layout
 
-- [Program.cs](Program.cs): command-line dispatch, reference inspection, generated
-  file export, and small API experiments.
-- [VariantBuilder.cs](VariantBuilder.cs): geometry pipeline, body operations,
+- [Program.cs](Program.cs): command-line and GUI startup, reference inspection,
+  generated file export, and small API experiments.
+- [BuildForm.cs](BuildForm.cs): progressive-build window, stage configuration fields,
+  and GUI execution state.
+- [BuildStages.cs](BuildStages.cs): ordered stage definitions and shared stage dispatch.
+- [VariantBuilder.cs](VariantBuilder.cs): geometry stages, body operations,
   finishing-edge selection, inlet features, and export configurations.
 - [ModuleParams.cs](ModuleParams.cs): YAML loading, validation, interpolation, and
   build-counter persistence.

@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Windows.Forms;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 
@@ -33,7 +34,7 @@ namespace DiskInsertTool
 
         static int Run(string[] args)
         {
-            string mode = args.Length > 0 && !args[0].StartsWith("--") ? args[0].ToLowerInvariant() : "dump";
+            string mode = args.Length > 0 && !args[0].StartsWith("--") ? args[0].ToLowerInvariant() : "gui";
             string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             string projectDirectory = Path.GetFullPath(Path.Combine(exeDir, "..", "..", ".."));
             string yamlPath = Arg(args, "--params") ?? Path.Combine(projectDirectory, "module_params.yaml");
@@ -46,6 +47,14 @@ namespace DiskInsertTool
 
             var sw = SwSession.Connect();
             Log.Info($"Connected to SOLIDWORKS {sw.App.RevisionNumber()}");
+
+            if (mode == "gui")
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new BuildForm(sw, prm, yamlPath, exeDir));
+                return 0;
+            }
 
             // build: recreate the insert geometry from scratch in a NEW unsaved part.
             if (mode == "build")
@@ -61,19 +70,7 @@ namespace DiskInsertTool
                                 Log.Info($"New part '{newPartTitle}' created (build {buildNumber}).");
 
                                 var builder = new VariantBuilder(sw.App, newPart);
-                                builder.BuildCore(new InsertGeometry
-                                {
-                                    BendRadius = prm.CorrugationFilletRadius,
-                                    ExternalFilletRadius = prm.ExternalFilletRadius,
-                                    InternalFilletRadius = prm.InternalFilletRadius,
-                                    GlueJointChamferLengthX = prm.GlueJointChamferLengthX,
-                                    GlueJointChamferHeightY = prm.GlueJointChamferHeightY,
-                                    InletBossOuterDiameter = prm.InletBossOuterDiameter,
-                                    InletClearanceHoleDiameter = prm.InletClearanceHoleDiameter,
-                                    TopBodyRgb = prm.TopBodyRgb,
-                                    BottomBodyRgb = prm.BottomBodyRgb,
-                                    InletHoleDiameterAt = prm.InletHoleDiameterAt
-                                }, prm);
+                                builder.BuildCore(BuildStages.CreateGeometry(prm), prm);
                                 // BuildCore applies the validated finishing and
                                 // glue-joint pipelines exactly once.
                                 Log.Info($"Build {buildNumber} complete; cad_file_handling_after_build={prm.CadFileHandlingAfterBuild}, " +
@@ -82,42 +79,7 @@ namespace DiskInsertTool
                             }
                             finally
                             {
-                                if (newPartTitle != null)
-                                {
-                                    if (prm.SaveScreenshotAfterBuild)
-                                    {
-                                        try { SaveIsometricJpg(newPart, exeDir, prm.BuildCount); }
-                                        catch (Exception ex) { Log.Error($"Could not save isometric screenshot: {ex.Message}"); }
-                                    }
-
-                                    bool shouldSave = prm.CadFileHandlingAfterBuild == "save_close" ||
-                                                      prm.CadFileHandlingAfterBuild == "save_open";
-                                    if (shouldSave)
-                                    {
-                                        try { SaveGeneratedPart(newPart, exeDir, prm.BuildCount); }
-                                        catch (Exception ex) { Log.Error($"Could not save generated part: {ex.Message}"); }
-                                    }
-
-                                    bool shouldClose = prm.CadFileHandlingAfterBuild == "save_close" ||
-                                                       prm.CadFileHandlingAfterBuild == "discard";
-                                    if (shouldClose)
-                                    {
-                                        try
-                                        {
-                                            // SaveAs2 can rename the in-memory document to the exported
-                                            // SLDPRT filename. Close the current title, not just PartN.
-                                            string currentTitle = newPart.GetTitle();
-                                            sw.App.CloseDoc(currentTitle);
-                                            Log.Info(prm.CadFileHandlingAfterBuild == "discard"
-                                                ? $"Closed generated part '{currentTitle}' without saving."
-                                                : $"Closed generated part '{currentTitle}' after saving.");
-                                        }
-                                        catch (Exception ex) { Log.Error($"Could not close generated part '{newPartTitle}': {ex.Message}"); }
-                                    }
-                                    else Log.Info(shouldSave
-                                        ? $"Generated part '{newPart.GetTitle()}' saved and left open."
-                                        : $"Generated part '{newPart.GetTitle()}' left open without saving.");
-                                }
+                                if (newPartTitle != null) FinishGeneratedPart(sw.App, newPart, prm, exeDir);
                             }
             }
 
@@ -326,6 +288,43 @@ namespace DiskInsertTool
                 foreach (var b in SwSession.DescribeBodies(model)) Log.Info(b);
             }
             fm.EditRollback((int)swMoveRollbackBarTo_e.swMoveRollbackBarToEnd, "");
+        }
+
+        internal static void FinishGeneratedPart(SldWorks app, ModelDoc2 model, ModuleParams prm, string exeDir)
+        {
+            if (prm.SaveScreenshotAfterBuild)
+            {
+                try { SaveIsometricJpg(model, exeDir, prm.BuildCount); }
+                catch (Exception ex) { Log.Error($"Could not save isometric screenshot: {ex.Message}"); }
+            }
+
+            bool shouldSave = prm.CadFileHandlingAfterBuild == "save_close" ||
+                              prm.CadFileHandlingAfterBuild == "save_open";
+            if (shouldSave)
+            {
+                try { SaveGeneratedPart(model, exeDir, prm.BuildCount); }
+                catch (Exception ex) { Log.Error($"Could not save generated part: {ex.Message}"); }
+            }
+
+            bool shouldClose = prm.CadFileHandlingAfterBuild == "save_close" ||
+                               prm.CadFileHandlingAfterBuild == "discard";
+            if (shouldClose)
+            {
+                try
+                {
+                    // SaveAs2 can rename the in-memory document to the exported
+                    // SLDPRT filename. Close the current title, not just PartN.
+                    string currentTitle = model.GetTitle();
+                    app.CloseDoc(currentTitle);
+                    Log.Info(prm.CadFileHandlingAfterBuild == "discard"
+                        ? $"Closed generated part '{currentTitle}' without saving."
+                        : $"Closed generated part '{currentTitle}' after saving.");
+                }
+                catch (Exception ex) { Log.Error($"Could not close generated part '{model.GetTitle()}': {ex.Message}"); }
+            }
+            else Log.Info(shouldSave
+                ? $"Generated part '{model.GetTitle()}' saved and left open."
+                : $"Generated part '{model.GetTitle()}' left open without saving.");
         }
 
         static void SaveGeneratedPart(ModelDoc2 model, string exeDir, int buildNumber)

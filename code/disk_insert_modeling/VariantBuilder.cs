@@ -558,69 +558,114 @@ namespace DiskInsertTool
 
         public void BuildCore(InsertGeometry g, ModuleParams prm)
         {
+            foreach (var stage in BuildStages.GeometryStages)
+                BuildStages.Run(this, stage.Number, g, prm);
+        }
+
+        public void CreateCorrugatedProfile(InsertGeometry g)
+        {
             Log.Info($"Pitch p = {g.Pitch:0.####} mm");
             var sheet = BuildCorrugatedSheet(g);
             Rename(sheet, "Extrude-Thin2 -oversized for bond gap");
             Check("after thin extrude");
+        }
 
+        public void PatternCorrugatedSheet(InsertGeometry g)
+        {
+            var sheet = SwSession.TopLevelFeatures(_doc)
+                .FirstOrDefault(f => f.Name.StartsWith("Extrude-Thin2", StringComparison.OrdinalIgnoreCase));
+            if (sheet == null) throw new InvalidOperationException("Corrugated thin extrusion was not found. Run stage 1 first.");
             var pat = PatternSheet(g, sheet);
             Rename(pat, "LPattern1");
             Check("after pattern");
+        }
 
+        public void RevolveAnnularRing(InsertGeometry g)
+        {
             var ring = BuildRing(g);
             Rename(ring, "Revolve1");
             Check("after revolve");
+        }
 
+        public void CutRingWithCorrugation()
+        {
             var comb = IntersectSheetWithRing();
             Rename(comb, "Combine1");
             Check("after combine");
+        }
 
+        public void KeepInsertBodies(InsertGeometry g)
+        {
             KeepProtoBodies(g);
             Check("after keep proto bodies");
+        }
 
+        public void TrimBodiesToYBand(InsertGeometry g)
+        {
             var trim = TrimToYBand(g);
             Rename(trim, "Cut-Extrude - trim edge inserts");
             Check("after Y-band trim");
+        }
 
-                        ShellProtoBodies(g);
-                        Check("after shells");
+        public void ShellBodies(InsertGeometry g)
+        {
+            ShellProtoBodies(g);
+            Check("after shells");
+        }
 
+        public void TrimModulePositions(InsertGeometry g)
+        {
             for (int i = 0; i < g.PositionTrimHalfX.Length; i++)
-                        {
-                            var cut = TrimAtPosition(g, g.PositionTrimHalfX[i]);
-                            Rename(cut, $"Cut-Extrude{3 + i} - trim to module at position {11 + i}");
-                            Check($"after position trim {11 + i}");
-                        }
+            {
+                var cut = TrimAtPosition(g, g.PositionTrimHalfX[i]);
+                Rename(cut, $"Cut-Extrude{3 + i} - trim to module at position {11 + i}");
+                Check($"after position trim {11 + i}");
+            }
+        }
 
-                                        var bottomPlate = BuildJoiningPlate(g, false);
-                                        Rename(bottomPlate, "Boss-Extrude1 - bottom joining plate");
-                                        Check("after bottom joining plate");
+        public void AddJoiningPlates(InsertGeometry g)
+        {
+            var bottomPlate = BuildJoiningPlate(g, false);
+            Rename(bottomPlate, "Boss-Extrude1 - bottom joining plate");
+            Check("after bottom joining plate");
 
-                                        var topPlate = BuildJoiningPlate(g, true);
-                                        Rename(topPlate, "Boss-Extrude3 - top joining plate");
-                                        Check("after top joining plate");
+            var topPlate = BuildJoiningPlate(g, true);
+            Rename(topPlate, "Boss-Extrude3 - top joining plate");
+            Check("after top joining plate");
+        }
 
-                                        NameJoinedBodies();
-                                        ApplyJoinedBodyAppearances(g);
-                                        Check("after naming joined bodies");
+        public void NameAndColorBodies(InsertGeometry g)
+        {
+            NameJoinedBodies();
+            ApplyJoinedBodyAppearances(g);
+            Check("after naming joined bodies");
+        }
 
-                                        var bosses = BuildInletBosses(g);
-                                        Check("after inlet bosses");
+        public void AddInletFeatures(InsertGeometry g)
+        {
+            var bosses = BuildInletBosses(g);
+            Check("after inlet bosses");
 
-                                        var holes = BuildInletHoles(g);
-                                        Rename(holes, "Cut-Extrude7 - inlet holes");
-                                        Check("after inlet holes");
+            var holes = BuildInletHoles(g);
+            Rename(holes, "Cut-Extrude7 - inlet holes");
+            Check("after inlet holes");
 
-                                        var clearances = BuildInletClearances(g);
-                                        Rename(clearances, "Cut-Extrude1 - inlet boss clearances thru bottom plate where needed");
-                                        Check("after inlet clearances");
+            var clearances = BuildInletClearances(g);
+            Rename(clearances, "Cut-Extrude1 - inlet boss clearances thru bottom plate where needed");
+            Check("after inlet clearances");
+        }
 
-                                        ProcessChannelFilletEdges(prm);
-                                        ProcessGlueJointChamferEdges(prm);
-                                        Check("after finishing features");
+        public void AddFinishingFeatures(ModuleParams prm)
+        {
+            ProcessChannelFilletEdges(prm);
+            ProcessGlueJointChamferEdges(prm);
+            Check("after finishing features");
+        }
 
-                                        CreateSingleBodyExportConfigurations();
-                                        Check("after single-body export configurations");
+        public void CreateExportConfigurations()
+        {
+            CreateSingleBodyExportConfigurations();
+            Check("after single-body export configurations");
         }
 
         // ------------------------------------------------------------------
